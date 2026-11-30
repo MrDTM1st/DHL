@@ -40,6 +40,9 @@ _UPLOAD_CSV = re.compile(r"NR_[A-Za-z0-9_-]{0,120}?\d{14}\.csv")
 # A rail plan as rail_plan.py names it ("Rail Plan wc 02.11 v2 BS.xlsx"). Only one
 # the agent marks "file" went out by email - a preview is never filed.
 _RAIL_PLAN = re.compile(r"Rail Plan wc \d{2}\.\d{2} v\d{1,2}(?: [A-Za-z]+){0,4}\.xlsx")
+# The engine's state zips (work_pc/collect_state.py backup --push), on their way to the PC taking the engine over. The
+# bridge fetches them itself (state_fetch): Edge on the work PC does not save the dashboard's downloads (30/11).
+_STATE_ZIP = re.compile(r"state-[A-Za-z0-9_-]{1,40}(?:\.\d{1,2}of\d{1,2})?\.zip")
 # The Short Rail Report the work PC took straight from a CTMS export (work_pc/ctms_export.py): a rail plan
 # PREVIEW for the home PC, the file riding in the command - never a send, and never the browser's upload slot.
 _RAIL_EXPORT = re.compile(r"short_rail_rep_[0-9_-]{1,40}\.csv")
@@ -92,7 +95,8 @@ CTMS_DRIVE = ("steps", "paste",          # a batch of the window steps below / C
               "ctms_item",                         # one item of the CTMS to-do, as the home PC's Run hands it over
               "teams_send",                        # a message to DHL NOC in the work PC's Teams (/api/ctms/teams)
               "form_fill")                         # the Haulier Rejection Form filled in by name (11/11)
-CTMS_ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date")
+CTMS_ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date",
+              "state_fetch")                       # the engine's state zips from the Files list, into its folder
 CTMS_STEP_ACTIONS = ("click", "drag", "key", "type", "wait", "paste",   # what one of a batch's steps can be
                      "anchor", "waitfor", "check", "snap", "settle",   # ... and the batch looking between them
                      "find")                                           # (find clicks only what it finds)
@@ -2776,6 +2780,19 @@ class Handler(BaseHTTPRequestHandler):
             if not f:
                 return self._json(404, {"error": "gone"})
             return self._json(200, {"name": data["name"], "data": f["data"]})
+        if path == "/api/ctms/state_files":
+            # the engine's state zips on the Files list (and only those), for state_fetch
+            with _lock:
+                lst = [{"name": n, "size": f["size"]} for n, f in _files.items() if _STATE_ZIP.fullmatch(n)]
+            return self._json(200, {"files": lst})
+        if path == "/api/ctms/state_file":
+            # one of them - a name that is not a state zip is never served to the bridge
+            name = str(data.get("name") or "")
+            with _lock:
+                f = _files.get(name) if _STATE_ZIP.fullmatch(name) else None
+            if not f:
+                return self._json(404, {"error": "gone"})
+            return self._json(200, {"name": name, "data": f["data"]})
         if path == "/api/ctms/poll":
             if length > 200_000:
                 return self._json(413, {"error": "check-in too large"})

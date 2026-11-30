@@ -59,6 +59,9 @@ An upload into CTMS, and the weight after it (CTMS's import reads no weight):
     python ctms_remote.py order-weight 12         the open order's item weight, typed (check the picture)
     python ctms_remote.py order-weight-save       item Save + Exit, then the order's Save; then order-close
     python ctms_remote.py update [--branch B] [--all]    the work PC pulls new code from GitHub
+    python ctms_remote.py state-fetch             the work PC saves the engine's state zips (collect_state.py
+                                                  backup --push) from the dashboard's Files into its toolkit
+                                                  folder, for collect_state.py restore there
     python ctms_remote.py shared-folder [FOLDER] [--off] where the work PC files each new upload CSV
     python ctms_remote.py shared-folder [FOLDER] [--off] --rail [--map "master=F; BS=F"]
                                                   ... and each emailed rail plan, into its chain's folder
@@ -1141,6 +1144,7 @@ def main(argv=None):
     p = sub.add_parser("update")
     p.add_argument("--branch", default="main")
     p.add_argument("--all", action="store_true", help="the whole toolkit, not just the bridge's folder")
+    sub.add_parser("state-fetch", help="the engine's state zips from the dashboard into the work PC's toolkit folder")
     p = sub.add_parser("shared-folder", help="where the work PC files the upload CSVs - no FOLDER: where it does now")
     p.add_argument("folder", nargs="?", default="")
     p.add_argument("--off", action="store_true", help="stop filing (what is there stays)")
@@ -1327,6 +1331,8 @@ def run(a):
         return report(c, args, *ask("tab", **args))
     if c == "update":
         return cmd_update(a)
+    if c == "state-fetch":
+        return report(c, {}, *ask("state_fetch", wait_total=600))
     if c == "shared-folder":
         args = dict({"on": False} if a.off else {"folder": a.folder} if a.folder else {},
                     **({"kind": "rail"} if a.rail else {}), **({"text": a.map} if a.rail and a.map else {}))

@@ -154,8 +154,12 @@ REACT_TIMEOUT = 20      # seconds a reacting step waits for CTMS to answer befor
 STOP_ASK_SECONDS = 4    # how long a running Book waits to hear whether Stop was pressed: no answer is no stop
 CHECK_ORDERS = 40       # orders one CTMS look-up takes (the map holds a few dozen at most)
 CHECK_SECONDS = 360     # ... and the longest it runs: what is looked up by then still goes to the map
-ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date")
+ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date",
+         "state_fetch")             # the engine's state zips from the dashboard into the toolkit folder (30/11)
 ACTIONS = OBSERVE + READ + DRIVE + ADMIN
+# The engine's state zips (collect_state.py backup --push on the PC handing the engine over). Edge on this PC does not
+# save the dashboard's downloads (30/11), so the bridge fetches them: only names like these, only into the toolkit folder
+STATE_ZIP = re.compile(r"state-[A-Za-z0-9_-]{1,40}(?:\.\d{1,2}of\d{1,2})?\.zip")
 # What goes in the audit log from a command (the text typed is kept - it is an
 # order number or a time, never a password: the bridge will not type into one).
 LOGGED = ("name", "on", "ref", "at", "to", "snap", "text", "key", "option", "url", "dir", "amount", "commit",
@@ -1735,6 +1739,8 @@ class Bridge:
             except (ValueError, OSError) as e:
                 return done(False, str(e))
             return done(True, said, got)
+        if action == "state_fetch":
+            return self.state_fetch(cmd, done)
         self.refresh(force=True)
         self.scan_window(force=True)
         try:
@@ -1949,6 +1955,41 @@ class Bridge:
             if isinstance(e, (ConnectionError, TimeoutError)):
                 self._detach()              # the socket is suspect - reattach on the next look
             return done(False, friendly(e))
+
+    def state_fetch(self, cmd, done, dest=None):
+        """The engine's state zips from the dashboard's Files list into the toolkit folder (the one above this), for
+        collect_state.py restore there. Only state zips are asked for or saved; a zip whose bytes do not match the size
+        the list gave is not kept. Nothing is unpacked or restored here - that stays his step."""
+        dest = dest or os.path.dirname(HERE)
+        try:
+            listed = (self.desk.post("/api/ctms/state_files", {}, timeout=60) or {}).get("files") or []
+        except Exception as e:
+            return done(False, f"Could not ask the dashboard for the state zips ({friendly(e)}).")
+        want = [(str(f.get("name") or ""), int(f.get("size") or 0)) for f in listed if isinstance(f, dict)]
+        want = [(n, size) for n, size in want if STATE_ZIP.fullmatch(n)]
+        if not want:
+            return done(False, "No state zips on the dashboard's Files - push them from the other PC first "
+                               "(collect_state.py backup <folder> --push).")
+        saved = []
+        for name, size in sorted(want):
+            try:
+                got = self.desk.post("/api/ctms/state_file", {"name": name}, timeout=300) or {}
+                data = base64.b64decode(got.get("data") or "")
+            except Exception as e:
+                return done(False, f"{name} did not come ({friendly(e)}) - {len(saved)} of {len(want)} saved.",
+                            {"kind": "state_fetch", "folder": dest, "saved": saved})
+            if not data or (size and len(data) != size):
+                return done(False, f"{name} came {'empty' if not data else 'cut short'} - {len(saved)} of "
+                                   f"{len(want)} saved. Push it again from the other PC, then fetch again.",
+                            {"kind": "state_fetch", "folder": dest, "saved": saved})
+            path = os.path.join(dest, name)
+            with open(path + ".part", "wb") as f:
+                f.write(data)
+            os.replace(path + ".part", path)
+            saved.append({"name": name, "size": len(data)})
+        return done(True, f"{len(saved)} state zip(s) saved in {dest} - restore there with: python "
+                          f"work_pc\\collect_state.py restore {saved[0]['name']} --no-optional",
+                    {"kind": "state_fetch", "folder": dest, "saved": saved})
 
     def update(self, cmd, done):
         """New code from GitHub, tried first, then restart on it (the supervisor rolls back a dud)."""

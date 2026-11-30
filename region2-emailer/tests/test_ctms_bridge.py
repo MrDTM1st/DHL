@@ -4251,6 +4251,97 @@ def test_closing_presses_only_the_export_tabs_own_close_button():
         TB._Session, TB._edge_windows = keep
 
 
+# ---- the engine's state zips, fetched by the bridge (30/11: Edge on the work PC will not save the downloads) ----
+def _b64(raw):
+    return base64.b64encode(raw).decode()
+
+
+def test_the_bridge_is_served_the_state_zips_and_nothing_else_from_the_files_list():
+    fresh()
+    keep = dict(S._files)
+    S._files.clear()
+    S._files.update({
+        "state-cutover.1of2.zip": {"data": _b64(b"PK one"), "size": 6, "at": "30/11 13:00"},
+        "state-cutover.2of2.zip": {"data": _b64(b"PK two"), "size": 6, "at": "30/11 13:00"},
+        "NR_heavy_AH01_30112026130000.csv": {"data": _b64(b"a,b"), "size": 3, "at": "30/11 13:00"},
+        "notes.txt": {"data": _b64(b"private"), "size": 7, "at": "30/11 13:00"},
+    })
+    try:
+        code, d = call("/api/ctms/state_files", {}, key=BRIDGE)
+        assert code == 200 and sorted(f["name"] for f in d["files"]) == ["state-cutover.1of2.zip",
+                                                                        "state-cutover.2of2.zip"]
+        code, d = call("/api/ctms/state_file", {"name": "state-cutover.2of2.zip"}, key=BRIDGE)
+        assert code == 200 and base64.b64decode(d["data"]) == b"PK two"
+        for other in ("notes.txt", "NR_heavy_AH01_30112026130000.csv", "../state-cutover.1of2.zip"):
+            assert call("/api/ctms/state_file", {"name": other}, key=BRIDGE)[0] == 404, other
+        for key in (AGENT, DASH, "nobody"):                  # the bridge's own endpoints, its key only
+            assert call("/api/ctms/state_files", {}, key=key)[0] == 401
+            assert call("/api/ctms/state_file", {"name": "state-cutover.1of2.zip"}, key=key)[0] == 401
+    finally:
+        S._files.clear()
+        S._files.update(keep)
+
+
+def test_the_home_pc_can_ask_for_state_fetch_without_claude_can_act():
+    fresh()
+    code, d = call("/api/ctms/command", {"action": "state_fetch"}, key=AGENT)
+    assert code == 200 and d.get("ok")
+    assert [c["action"] for c in S._ctms["queue"]] == ["state_fetch"]
+    fresh()
+
+
+class _StateDesk:
+    """The dashboard as the bridge sees it: a Files list with state zips, one cut short, and things that are not."""
+    base = "https://desk.example"
+
+    def __init__(self, files, short=()):
+        self.files, self.short, self.asked, self.results = files, set(short), [], []
+
+    def post(self, path, body, timeout=20):
+        if path == "/api/ctms/state_files":
+            return {"files": [{"name": n, "size": len(raw)} for n, raw in self.files.items()]}
+        if path == "/api/ctms/state_file":
+            self.asked.append(body["name"])
+            raw = self.files[body["name"]]
+            return {"name": body["name"], "data": _b64(raw[:-1] if body["name"] in self.short else raw)}
+        if path == "/api/ctms/result":
+            self.results.append(body)
+        return {}
+
+
+def test_state_fetch_saves_whole_state_zips_into_the_folder_and_only_those(tmp_path):
+    desk = _StateDesk({"state-cutover.2of2.zip": b"PK second", "state-cutover.1of2.zip": b"PK first",
+                       "../escape.zip": b"no", "tracker.json": b"{}"})
+    said = []
+    B.Bridge(desk, 1, "").state_fetch({"id": 9}, lambda ok, detail, payload=None: said.append((ok, detail, payload)),
+                                       dest=str(tmp_path))
+    ok, detail, payload = said[-1]
+    assert ok and "2 state zip(s) saved" in detail and "restore state-cutover.1of2.zip --no-optional" in detail
+    assert desk.asked == ["state-cutover.1of2.zip", "state-cutover.2of2.zip"]      # never the others
+    assert sorted(os.listdir(tmp_path)) == ["state-cutover.1of2.zip", "state-cutover.2of2.zip"]
+    assert (tmp_path / "state-cutover.1of2.zip").read_bytes() == b"PK first"
+    assert [s["name"] for s in payload["saved"]] == ["state-cutover.1of2.zip", "state-cutover.2of2.zip"]
+
+
+def test_state_fetch_keeps_no_zip_that_came_cut_short_and_says_how_far_it_got(tmp_path):
+    desk = _StateDesk({"state-cutover.1of2.zip": b"PK first", "state-cutover.2of2.zip": b"PK second"},
+                      short=("state-cutover.2of2.zip",))
+    said = []
+    B.Bridge(desk, 1, "").state_fetch({"id": 9}, lambda ok, detail, payload=None: said.append((ok, detail, payload)),
+                                       dest=str(tmp_path))
+    ok, detail, _payload = said[-1]
+    assert not ok and "cut short" in detail and "1 of 2 saved" in detail
+    assert os.listdir(tmp_path) == ["state-cutover.1of2.zip"]
+
+
+def test_state_fetch_with_nothing_on_the_dashboard_says_to_push_first(tmp_path):
+    said = []
+    B.Bridge(_StateDesk({"tracker.json": b"{}"}), 1, "").state_fetch(
+        {"id": 9}, lambda ok, detail, payload=None: said.append((ok, detail)), dest=str(tmp_path))
+    assert said == [(False, said[0][1])] and "push them from the other PC first" in said[0][1]
+    assert os.listdir(tmp_path) == []
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
