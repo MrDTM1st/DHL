@@ -67,6 +67,11 @@ HANG_KILL = 90             # Outlook Not Responding this long under one timer jo
 COOLDOWN = 300             # after Outlook froze, background jobs rest this long
 HANG_POLL = 5              # how often a running job's Outlook is looked at
 REST = os.path.join(HERE, "_gate_rest.json")
+# He comes first (his 30/11, the engine moving onto the work PC, whose Outlook he works in all day: "I hope it doesn't
+# slow my application down on Outlook"). Background work starts only once his keyboard and mouse have been still:
+IDLE_JOB = 120             # ...this long, for a timer job
+IDLE_TICK = 60             # ...this long, for the light minute monitor
+STARVE = 1800              # busy this long with no monitor look: it looks once anyway - new mail never waits for hours
 
 _held = []                 # handles must stay referenced for the process lifetime
 
@@ -228,6 +233,32 @@ def rest_reason(now=None, started=None, path=None):
     return ""
 
 
+def user_idle_seconds():
+    """How long since anyone touched this PC's keyboard or mouse (GetLastInputInfo - as the work PC's
+    ctms_window.idle_seconds() tells the CTMS look-ups) - None where that can't be asked."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class LastInput(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+        li = LastInput(ctypes.sizeof(LastInput), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(li)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
+    except Exception:
+        return None
+
+
+def busy_reason(need=IDLE_JOB, idle=None):
+    """"" when he has left the PC alone for `need` seconds (or it can't be told) - else why background work waits.
+    A press from the desk never asks: only the timer jobs and the ticks."""
+    idle = user_idle_seconds() if idle is None else idle
+    if idle is None or idle >= need:
+        return ""
+    return f"he is using the PC ({int(idle)}s since the last key or click) - it waits for a {need}s pause"
+
+
 def note_freeze(why, now=None, path=None):
     """Outlook was found Not Responding: background jobs rest COOLDOWN from now (each look while it stays frozen moves
     the end on, so the rest is counted from when it last was)."""
@@ -292,9 +323,14 @@ def tick_turn(name, wait):
         return None
     if rest_reason():
         return None
+    if busy_reason(IDLE_TICK if name == "monitor_tick" else IDLE_JOB):
+        last = float(_rest().get("tick_" + name) or 0)
+        if not (name == "monitor_tick" and time.time() - last >= STARVE):
+            return None                 # he is working: the next minute's tick asks again
     slot = background_slot(wait)
     if slot is None:
         return None
+    _rest_save({"tick_" + name: time.time()})
     breathe()
     if outlook_hung():                  # it froze while we waited: the slot goes when the tick exits
         note_freeze("Outlook was not responding")
@@ -376,8 +412,8 @@ def _run(argv):
     if not single_instance(job_lock(argv)):
         print(f"SKIP {job}: already running")
         return SKIPPED
-    why = rest_reason()
-    if why:                             # just opened, or recovering from a freeze
+    why = rest_reason() or busy_reason(IDLE_JOB)
+    if why:                             # just opened, recovering from a freeze, or he is working
         print(f"SKIP {job}: {why}")
         return SKIPPED
     if outlook_hung():

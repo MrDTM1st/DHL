@@ -38,6 +38,7 @@ def gate(tmp_path, monkeypatch):
     monkeypatch.setattr(G, "REST", str(tmp_path / "_gate_rest.json"))
     monkeypatch.setattr(G, "JOBS_LOG", str(tmp_path / "_gate_jobs.log"))
     monkeypatch.setattr(G, "outlook_started", lambda: None)
+    monkeypatch.setattr(G, "user_idle_seconds", lambda: 10_000)      # he is away: background work may go
     monkeypatch.setattr(G, "_toolkit_off", lambda: False)
     monkeypatch.setattr(G, "single_instance", lambda name: True)
     monkeypatch.setattr(G, "background_slot", lambda wait: object())
@@ -167,3 +168,32 @@ def test_a_tick_takes_its_turn_only_when_outlook_can_have_it(gate, monkeypatch):
     assert gate.tick_turn("monitor_tick", 45) is not None
     assert gate._test.clock.slept == [pytest.approx(gate.BREATHER - 5)]   # the last job's breather taken first
     assert registered == [(gate.note_end, ("monitor_tick",))]
+
+
+def test_background_work_waits_while_he_is_using_the_pc(gate, monkeypatch, capsys):
+    # his 30/11: the engine moves onto the work PC, whose Outlook he works in all day
+    assert "he is using the PC (30s" in gate.busy_reason(120, idle=30)
+    assert gate.busy_reason(120, idle=150) == ""
+    assert gate.busy_reason(120, idle=None) == ""                      # can't be told: never blocks the toolkit
+    made = _popen(gate, monkeypatch, ends=1)
+    monkeypatch.setattr(gate, "outlook_hung", lambda: False)
+    monkeypatch.setattr(gate, "user_idle_seconds", lambda: 15)
+    assert gate._run(["inbox_assist.py", "sweep"]) == gate.SKIPPED and not made
+    assert "he is using the PC" in capsys.readouterr().out
+    monkeypatch.setattr(gate, "user_idle_seconds", lambda: gate.IDLE_JOB + 1)
+    assert gate._run(["inbox_assist.py", "sweep"]) == 0 and len(made) == 1
+
+
+def test_the_monitor_looks_once_anyway_after_half_an_hour_of_him_working(gate, monkeypatch):
+    monkeypatch.setattr(gate, "outlook_hung", lambda: False)
+    monkeypatch.setattr("atexit.register", lambda fn, *a: None)
+    clock = gate._test.clock
+    monkeypatch.setattr(gate, "user_idle_seconds", lambda: 20)          # busy all along
+    gate._rest_save({"tick_monitor_tick": clock.t - 60})
+    assert gate.tick_turn("monitor_tick", 45) is None                  # looked a minute ago: waits
+    assert gate.tick_turn("home_tick", 40) is None                     # the home tick never starves through
+    gate._rest_save({"tick_monitor_tick": clock.t - gate.STARVE - 1})
+    assert gate.tick_turn("monitor_tick", 45) is not None              # half an hour busy: one look anyway
+    assert gate._rest()["tick_monitor_tick"] == clock.t                # and the half hour starts again
+    monkeypatch.setattr(gate, "user_idle_seconds", lambda: gate.IDLE_TICK + 1)
+    assert gate.tick_turn("monitor_tick", 45) is not None              # a minute's pause is enough for it
