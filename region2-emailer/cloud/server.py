@@ -64,7 +64,9 @@ _panel = {}          # agent-pushed persistent panel state: site decisions, hand
 #
 # That key is DERIVED from DASH_KEY, so there is nothing new to set on Railway:
 # the bridge asks for the dashboard key once, derives the same value, and keeps
-# only the derived one - the work PC never holds a key that can send email.
+# only the derived one - the bridge never holds a key that can send email.
+# (Since 30/11 the engine runs on the work PC too, with the agent key in its
+# cloud.json: that key is the engine's, kept apart from the bridge's channel.)
 #
 # Who may ask the bridge for what:
 #   the dashboard (DASH_KEY)   everything - and it ALONE can switch "Claude can

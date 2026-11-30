@@ -254,6 +254,13 @@ STATE_GROUPS = [
             # Haulage Request Form. Without it that path dies with FileNotFound
             # on a machine that otherwise looks perfectly set up.
             ("haulage_request_template.xlsx", "the blank Haulage Request Form"),
+            # added 30/11 (the move onto the work PC): learned or logged here and nowhere else
+            ("_chase_log.jsonl", "every chase decision - the chasers' audit trail"),
+            ("_order_ledger.jsonl", "every split, copy and cancel - Book books no copy nobody here made"),
+            ("_carriers.json", "the CTMS carrier codes, read off CTMS"),
+            ("_nr_teams.json", "Network Rail teams learned per material (date-change emails)"),
+            ("_site_phones.json", "site contacts' numbers learned from replies"),
+            ("_stand_down_notes.json", "per-haulier greeting names for stand-downs"),
         ]),
         ("LIVE STATE - copy at cutover, not before", [
             ("tracker.json", "open orders being chased"),
@@ -277,11 +284,42 @@ STATE_GROUPS = [
             # read is wrapped in except:pass, so the guard FAILS OPEN: arrive
             # without it and the sweep runs on the new machine's first tick.
             ("_last_recover.txt", "when the recovery sweep last ran"),
+            # added 30/11: the jobs' own memory - without it they repeat or forget what they did
+            ("_agent_timers.json", "when each timer job last ran (without it the wait-list release fires at start)"),
+            ("_book_journal.json", "every Book press and what is still to follow it"),
+            ("_ctms_todo.json", "the CTMS to-do"),
+            ("_ctms_queue.json", "CTMS jobs queued for the work PC"),
+            ("_chase_state.json", "the chasers' memory: blocks and last looks"),
+            ("_inbox_assist.json", "the inbox assistant's verdicts"),
+            ("_inbox_assist.cfg.json", "the inbox assistant's mode (off / shadow / live)"),
+            ("_inbox_watch.json", "emails waiting: what was rung about"),
+            ("_inbox_watch.cfg.json", "emails waiting: the bell's settings"),
+            ("_inbox_cleanup_log.jsonl", "every email the clean-up filed, for putting it back"),
+            ("_haulier_asks.json", "which hauliers were asked about which order"),
+            ("_rejections.json", "the Haulier Rejection Form's state"),
+            ("_bounce_escalations.json", "bounce escalations sent or waiting"),
+            ("_adhoc_booked.json", "booked ad hoc refs and manifests"),
+            ("_pins.json", "orders pinned on the map by hand"),
+            ("ctms_notes_done.json", "CTMS notes already written"),
+            ("_dts_lines.json", "DTS sheet lines already written"),
+            ("_om_tries.json", "who each open DTS's site was emailed by"),
+            ("_daily_update.json", "today's Region 2 Updates reply"),
+            ("_date_queries.json", "date queries waiting on an answer"),
+            ("_pending_discarded.json", "drafts he threw away - never offered again"),
+            ("_rail_sent.json", "rail plans already sent"),
+            ("_rail_last.json", "the last rail plan built"),
+            ("_rail_raw.csv", "the last Short Rail export"),
+            ("_synergy_newsites.json", "Synergy sites still to be matched"),
+            ("_synergy_unmatched.json", "Synergy lines with no site yet"),
         ]),
         ("REBUILDABLE - from a source sheet, but not quickly", [
             ("_hauliers.json", "hauliers.py import <contact list.xlsx>"),
             ("_synergy_sites.json", "seeded from Supplier Details"),
             ("_sites.json", "self-learning delivery sites"),
+            ("_seasonal_sites.json", "seasonal treatment sites"),
+            ("_planner_week.json", "his week off the planner sheet (read again from the mailbox)"),
+            ("_ctms_orders.json", "the map's last CTMS look-ups (looked up again)"),
+            ("_road_cache.json", "road distances (safe to lose, just slower)"),
         ]),
         ("OPTIONAL", [
             ("cloud.json", "Railway URL + agent key (phone access)"),
@@ -297,8 +335,46 @@ STATE_GROUPS = [
             ("_updates_seen.json", "R2 UPDATE emails already applied - stops replays"),
             ("_settings.json", "settings set by R2 UPDATE emails"),
             ("_pc_geo.json", "postcode coordinate cache (safe to lose, just slower)"),
+            # added 30/11: more switches that make a job act on its own - copied later, one at a time
+            ("bounce_escalate.enabled", "switch: bounce escalations send by themselves"),
+            ("nr_date.paused", "switch: the Network Rail date emails paused"),
+            ("waitlist_release.paused", "switch: the wait-list release paused"),
+            ("_ctms_fast_reads.on", "switch: CTMS routes' faster reads"),
+            ("_push_subs.json", "phones subscribed to the dashboard's notifications"),
+            ("_vapid.json", "the dashboard notifications' signing key"),
         ]),
 ]
+
+
+# Folders that travel too, only their recent files: the forms of jobs still on the map are what is needed.
+FOLDERS = [
+    ("_adhoc_forms", 30, "ad hoc request forms (the last 30 days - older jobs are done)"),
+]
+
+# Files the code names that are NOT state to carry between machines - so the test that every state file the code
+# opens is in STATE_GROUPS can tell them apart (tests/test_engine_preflight_state.py). Each with why.
+NOT_STATE = {
+    # in git: the code brings them
+    "ctms_templates.json": "in git", "nr_regions.json": "in git", "postcode_regions.json": "in git",
+    "ctms_digits.json": "in git", "ctms_book_templates.json": "in git", "ctms_check_templates.json": "in git",
+    "ctms_import_templates.json": "in git", "ctms_item_templates.json": "in git",
+    "team.json": "config/team.json above",
+    # the CTMS bridge's own, made on the work PC
+    "ctms_bridge.json": "the bridge's key, made by its setup", "ctms_bridge_log.jsonl": "the bridge's log",
+    "_code_version.json": "the bridge's update", "_update_pending.json": "the bridge's update",
+    "_update_rolled_back.json": "the bridge's update", "manifest.json": "the bridge's update",
+    "stamp.json": "the bridge's update", "meta.json": "a bridge capture", "fields.json": "a bridge capture",
+    "network.json": "a bridge capture", "_fields.json": "a bridge capture", "_network.json": "a bridge capture",
+    "shared_folder.json": "the bridge's shared folder setting", "_book_journal.jsonl": "the bridge's Book record",
+    # made fresh on each PC: never carried
+    "_gate_jobs.log": "this PC's Outlook timings", "_gate_rest.json": "this PC's Outlook rest",
+    "toolkit.off": "this PC's switch", "look_only.on": "this PC's switch (set by hand for a trial)",
+    "_look_only.jsonl": "this PC's look-only drafts", "_restart_agents.flag": "a one-off signal",
+    "_rejections.lock.json": "a lock", "_ctms_queue.txt": "a running note", "runs.jsonl": "this PC's CTMS run log",
+    "state.json": "ctms_remote's last answer", "latest_fields.json": "ctms_remote's last read",
+    "_assist_judge.txt": "a Claude helper's output", "_assist_plan.txt": "a Claude helper's output",
+    "_assist_work.txt": "a Claude helper's output", "_collected_at.txt": "collect_state's own stamp",
+}
 
 
 def power():
