@@ -246,10 +246,14 @@ def _send(ns, state, rec, teams):
     m.HTMLBody = bd.html_from_message(message)
     if not so.bind_account(m, acct):
         raise RuntimeError("could not bind the DHL account")
+    import send_guard
+    why = send_guard.refusal(m, "escalation")      # asked before "sending" is written: a refusal records nothing
+    if why:
+        raise RuntimeError(why)
     state.setdefault("done", {})[rec["id"]] = {"at": f"{datetime.now():%d/%m/%Y %H:%M}", "orders": rec.get("orders"),
                                                "to": to, "cc": cc, "subject": subject, "status": "sending"}
     _save(state)
-    m.Send()
+    send_guard.send(m, "escalation", checked=True)
     state["done"][rec["id"]]["status"] = "sent"
     _save(state)
     # The email has gone: nothing below may turn that into a reported failure.
@@ -406,6 +410,10 @@ def run(ns=None, send=False):
         if mode() != "live":
             print("  STOP   automatic escalations were switched off mid-run - nothing more sent")
             break
+        import send_guard
+        if send_guard.look_only():                 # the trial morning: said, nothing recorded or sent
+            say("LOOK", r, f"would escalate to {names} (look-only)")
+            continue
         try:
             _send(ns, state, fresh, teams)
         except Exception as e:

@@ -899,7 +899,10 @@ def site_email(rec, job, trips, send=True):
         m.Close(1)                       # thrown away
         return False, said
     m.Display(False)                     # a reply open in the reading pane refuses a plain Send
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "site email")
+    if not ok:
+        return False, why
     try:
         ns.SendAndReceive(False)
     except Exception:
@@ -1028,7 +1031,10 @@ def pass_email(rec, trips, orders, send=True):
         m.Close(1)                       # thrown away
         return False, said
     m.Display(False)                     # a reply open in the reading pane refuses a plain Send
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "Parcel Pass email")
+    if not ok:
+        return False, why
     try:
         ns.SendAndReceive(False)
     except Exception:
@@ -1113,6 +1119,7 @@ def follow(k, R=None, now=None, auto=False, only=None):
     timer all share. auto: the timer, which leaves the DigiHaul row to his Retry (it needs Look mum, no hands on). only:
     these steps alone. Returns the words, step by step."""
     import book_journal as J
+    import send_guard
     now = now or datetime.now()
     e = J.get(k) or {}
     made = J.accepted(e)
@@ -1181,8 +1188,12 @@ def follow(k, R=None, now=None, auto=False, only=None):
             def go():
                 if (tried or started) and sent_already(mans, to_has=PASS_DOMAIN):
                     return True, "it had gone already"
-                J.begin(k, name)
+                if not send_guard.look_only():
+                    J.begin(k, name)
                 return pass_email(rec, made, orders)
+            if send_guard.look_only():       # the trial morning: drafted, the step left as it was (no try used)
+                said.append(f"{name} held (look-only): {go()[1]}")
+                continue
             ok, how = _step(k, name, go, auto)
             said.append(f"Parcel Pass: {how}." if ok else f"Parcel Pass email NOT sent ({how}): "
                         + ("I'll try again in a few minutes." if _auto_left(k, name) else f"tell them {and_list(mans)} by hand, or Retry."))
@@ -1190,8 +1201,12 @@ def follow(k, R=None, now=None, auto=False, only=None):
             def go():
                 if (tried or started) and sent_already(mans, to_not=PASS_DOMAIN):
                     return True, "it had gone already"
-                J.begin(k, name)
+                if not send_guard.look_only():
+                    J.begin(k, name)
                 return site_email(rec, job, made)
+            if send_guard.look_only():       # the trial morning: drafted, the step left as it was (no try used)
+                said.append(f"{name} held (look-only): {go()[1]}")
+                continue
             ok, how = _step(k, name, go, auto)
             said.append(f"Site: {how}." if ok else f"Site email NOT sent ({how}): "
                         + ("I'll try again in a few minutes." if _auto_left(k, name) else f"tell them {and_list(mans)} by hand, or Retry."))

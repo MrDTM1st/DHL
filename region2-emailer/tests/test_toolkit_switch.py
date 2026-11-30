@@ -22,11 +22,13 @@ import outlook_gate                 # noqa: E402
 def off(tmp_path, monkeypatch):
     """The switch file in a folder of the test's own, whatever this PC's switch says. -> a function turning it off."""
     monkeypatch.setattr(T, "FLAG", str(tmp_path / "toolkit.off"))
+    import send_guard
+    monkeypatch.setattr(send_guard, "FLAG", str(tmp_path / "look_only.on"))     # look-only off, whatever this PC says
     return lambda: T.switch(False, by="a test", now=1795000000)
 
 
 def test_off_is_a_file_that_keeps_the_time_it_first_went_off_and_on_takes_it_away(off):
-    assert not T.is_off() and T.state() == {"on": True}
+    assert not T.is_off() and T.state() == {"on": True, "look_only": False}
     assert off() is False and T.is_off()
     first = T.since()
     assert first and os.path.exists(T.FLAG)
@@ -155,3 +157,12 @@ def test_while_off_a_work_mail_ask_is_answered_without_outlook(A, monkeypatch):
     A.off()
     ok, res = A._mail_reply({"id": 2, "action": "search"})
     assert not ok and res["error"] == T.OFF_SAID and len(asked) == 1
+
+
+def test_the_dashboard_hears_when_the_toolkit_is_look_only(off, tmp_path):
+    # the trial morning on the work PC (30/11): everything runs, nothing is sent - and the strip says so
+    import send_guard
+    open(send_guard.FLAG, "w").close()
+    assert T.state() == {"on": True, "look_only": True}
+    off()
+    assert T.state()["look_only"] is True and T.state()["on"] is False

@@ -52,7 +52,11 @@ def start(days, cover, forward, notes):
     if not so.bind_account(m, acct):
         print("ERROR: could not bind DHL account - nothing sent.")
         return 1
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "handover")
+    if not ok:
+        print(f"NOT SENT: {why}")
+        return 1
     try:
         ns.SendAndReceive(False)
     except Exception:

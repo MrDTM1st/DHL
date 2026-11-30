@@ -899,7 +899,10 @@ def _forward_send(nd, to, cc, subject, message):
     bd._attach_qr(m)
     if not send_order.bind_account(m, acct):
         return False, "Could not send from the DHL account - nothing sent."
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "Network Rail date email")
+    if not ok:
+        return False, why
     try:
         ns.SendAndReceive(False)
     except Exception:

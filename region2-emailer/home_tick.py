@@ -114,7 +114,9 @@ def do_handover(ns):
         try:
             fwd = ns.GetItemFromID(mid).Forward()
             fwd.To = state["cover_email"]
-            fwd.Send()
+            import send_guard
+            if not send_guard.send(fwd, "handover forward")[0]:
+                continue                            # not connected / look-only: not marked, tried again later
             forwarded.append(mid)
         except Exception:
             continue

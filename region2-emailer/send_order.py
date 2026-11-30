@@ -423,7 +423,12 @@ def send_haulier(ns):
         print("SEND_RESULT sent=0")
         return 0
     subject = str(m.Subject)   # the COM item can be invalid after Send
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, e.get("what") or "haulier request")
+    if not ok:
+        print(f"NOT sent: {why}")
+        print("SEND_RESULT sent=0")
+        return 0
     # From here the email is GONE - nothing below may turn a real send into a
     # reported failure (24/07: metrics.log was called with `kind` twice, the
     # TypeError ate the success line, the dashboard said "failed" for an email
@@ -652,7 +657,11 @@ def send_emails(ns, emails):
         if not bind_account(m, acct):
             print(f"   ! could not bind DHL account - NOT sending: {e['subject']}")
             continue
-        m.Send()
+        import send_guard
+        ok, why = send_guard.send(m, "email")
+        if not ok:
+            print(f"   ! NOT sent ({why}): {e['subject']}")
+            continue
         # no_track: this is not an email to a DELIVERY contact. The tracker
         # chases delivery contacts for missing details, so enrolling a haulier
         # cover request here would chase the haulier as if they were the

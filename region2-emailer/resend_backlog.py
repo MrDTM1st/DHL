@@ -134,7 +134,11 @@ def main():
             if not so.bind_account(m, acct):
                 print(f"  ! could not bind account, NOT sent: {label}")
                 continue
-            m.Send()
+            import send_guard
+            ok, why = send_guard.send(m, "backlog resend", draft_copy=False)
+            if not ok:
+                print(f"  ! NOT sent ({why}): {label}")
+                continue
             # Past this point the email is GONE. Nothing here may turn a real
             # send into a reported failure - the 24/07 rule.
             sent += 1

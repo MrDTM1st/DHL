@@ -388,6 +388,13 @@ def _send(ns, state, payload, results):
         m.HTMLBody = bd.html_from_message(payload["message"])
         if acct is None or not so.bind_account(m, acct):
             raise RuntimeError("could not bind the DHL account")
+        import send_guard
+        if send_guard.look_only():                      # the trial morning: drafted once, nothing recorded
+            send_guard.refusal(m, "bounce escalation")
+            return
+        why = send_guard.refusal(m, "bounce escalation")
+        if why:                                         # not connected: the next tick tries again
+            raise RuntimeError(why)
     except Exception as e:                              # nothing sent: queue it for the next tick
         p = state.setdefault("pending", {})
         p[payload["order"]] = dict(payload, tries=p.get(payload["order"], {}).get("tries", 0) + 1, error=str(e)[:120])
@@ -401,7 +408,7 @@ def _send(ns, state, payload, results):
     state.get("pending", {}).pop(payload["order"], None)
     _save(state)
     try:
-        m.Send()
+        send_guard.send(m, "bounce escalation", checked=True)
     except Exception as e:
         for k in payload["keys"]:
             state["done"][k]["status"] = "uncertain"

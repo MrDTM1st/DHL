@@ -806,7 +806,12 @@ def sendoff(path, send=False, update=False, week=None, out_dir=None):
                     print("   ABORT: could not bind DHL account - NOT sent")
                     result["failed"].append({"name": m["name"], "why": "the DHL account could not be bound"})
                     continue
-                mail.Send()
+                import send_guard
+                ok, why = send_guard.send(mail, "rail plan")
+                if not ok:
+                    print(f"   NOT SENT - {why}")
+                    result["failed"].append({"name": m["name"], "why": why})
+                    continue
             except Exception as e:
                 print(f"   NOT SENT - Outlook: {e}")
                 result["failed"].append({"name": m["name"], "why": f"Outlook: {str(e)[:120]}"})

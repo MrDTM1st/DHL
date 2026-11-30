@@ -369,7 +369,10 @@ def do_send_draft(ns, acct, store, args):
     if not args.get("fingerprint") or now["fingerprint"] != args.get("fingerprint"):
         raise Fail("The draft changed after you approved it - nothing sent. It is still in Drafts.")
     _use_account(m, acct)
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "approved send", draft_copy=False)
+    if not ok:
+        raise Fail(f"{why}. Nothing sent - it is still in Drafts.")
     # nothing after Send() may touch the item (24/07): the verdict is the call returning
     return {"said": f"sent to {now['to']}", "to": now["to"], "subject": now["subject"]}
 

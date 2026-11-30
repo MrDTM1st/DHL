@@ -36,8 +36,19 @@ export function ToolkitSwitch({ toolkit, asked, onSet }) {
   );
 }
 
-// under the top bar on every page while it is off - so it is never left off by mistake
+// under the top bar on every page while it is off - so it is never left off by mistake. Look-only (send_guard,
+// look_only.on - the trial morning on the work PC, 30/11) has its own strip: everything runs, nothing is sent.
 export function ToolkitStrip({ toolkit, asked, onSet }) {
+  if (toolkit && toolkit.on !== false && toolkit.look_only) {
+    return (
+      <div className="tkoff" role="status">
+        <div>
+          <b>Look-only</b> - the toolkit reads and decides, but sends nothing.
+          <span className="tkoff-more">Every email it would have sent waits in Drafts, marked [LOOK-ONLY].</span>
+        </div>
+      </div>
+    );
+  }
   if (!toolkit || toolkit.on !== false) return null;
   const busy = toolkit.busy || [];
   const turning = !!(asked && asked.on);

@@ -130,13 +130,24 @@ def outlook():
 def state(jobs=(), extra=()):
     """For the dashboard's panel: {"on": True}, or while it is off {"on": False, "since", "busy", "outlook"} - `extra`
     is work the asking agent knows it is doing itself (a work-mail ask)."""
+    look = _look_only()
     if not is_off():
-        return {"on": True}
+        return {"on": True, "look_only": look}
     try:
         going = busy(jobs)
     except Exception:
         going = []
-    return {"on": False, "since": since(), "busy": [str(e) for e in extra if e] + going, "outlook": outlook()}
+    return {"on": False, "since": since(), "busy": [str(e) for e in extra if e] + going, "outlook": outlook(),
+            "look_only": look}
+
+
+def _look_only():
+    """send_guard's look-only switch (look_only.on) - shown on the dashboard so a trial morning is never forgotten."""
+    try:
+        import send_guard
+        return send_guard.look_only()
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

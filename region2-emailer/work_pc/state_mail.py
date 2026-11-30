@@ -131,8 +131,10 @@ def send(argv):
             print("  (engine not importable here - check the From line yourself)")
 
         if really:
-            m.Send()
-            print(f"\nSENT to {to}\n  {subject}")
+            sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+            import send_guard
+            ok, why = send_guard.send(m, "state bundle")
+            print(f"\nSENT to {to}\n  {subject}" if ok else f"\nNOT SENT: {why}")
         else:
             m.Save()          # lands in Drafts
             print(f"\nDRAFT saved to {to}\n  {subject}")

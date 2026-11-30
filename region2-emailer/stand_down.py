@@ -242,7 +242,11 @@ def send(ns, order, msgs):
             if not send_order.bind_account(m, acct):
                 print("   ! could not bind DHL account - NOT sending to " + e["name"])
                 continue
-            m.Send()
+            import send_guard
+            ok, why = send_guard.send(m, "stand-down")
+            if not ok:
+                print("   ! NOT sent to %s: %s" % (e["name"], why))
+                continue
             n += 1
             print("   sent: %-26s %s" % (e["name"], "(reply)" if e["entry"] else "(new)"))
         except Exception as ex:

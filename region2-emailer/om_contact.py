@@ -257,7 +257,10 @@ def send(ns, e, really=True):
         return False, said
     if how == "reply":
         m.Display(False)                    # a reply open in the reading pane refuses a plain Send
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "Supplier Queries ask")
+    if not ok:
+        return False, why
     try:
         ns.SendAndReceive(False)
     except Exception:

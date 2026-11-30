@@ -734,7 +734,9 @@ def _chase_in_thread(ns, record):
         acct = send_order.dhl_account(ns)
         if acct is not None:
             send_order.bind_account(reply, acct)
-        reply.Send()
+        import send_guard
+        if not send_guard.send(reply, "chaser")[0]:
+            return False
         metrics.log("chase_sent", orders=record.get("orders", []),
                     to=record.get("to", ""), in_thread=True)
         return True
@@ -936,6 +938,10 @@ def run_chasers(ns=None, send=False, only=None):
         if auto and _auto_mode() != "live":
             out.append("  STOP   automatic follow-ups were switched off mid-run - nothing more sent")
             break
+        import send_guard
+        if send_guard.look_only():                 # the trial morning: said - nothing claimed, nothing sent
+            out.append(f"  LOOK    {' / '.join(r['orders'])} -> {r['to']}: would chase - {dec['reason']} (look-only)")
+            continue
         if not _claim(r["id"]):
             out.append(f"  SKIP    {' / '.join(r['orders'])} -> already chased today")
             continue

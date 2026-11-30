@@ -41,7 +41,10 @@ def _send_one(outlook, acct, e):
     m.HTMLBody = e.get("html") or e.get("body") or ""
     if not so.bind_account(m, acct):
         return False, "could not bind DHL account"
-    m.Send()
+    import send_guard
+    ok, why = send_guard.send(m, "wait-list email")
+    if not ok:
+        return False, why
     tracker.log(orders=e.get("orders", []), to=e["to"], name=e.get("name", ""),
                 product_codes=e.get("product_codes", []), materials=e.get("materials", ""),
                 site=e.get("site", ""), postcode=e.get("postcode", ""),
