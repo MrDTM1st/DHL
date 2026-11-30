@@ -267,11 +267,11 @@ def main():
     if not gate.single_instance("monitor_tick"):
         return
     gate.self_destruct(TICK_MAX_AGE)      # stuck on a COM call -> kill this tick and its build
-    if gate.outlook_hung():
-        return
     # 45s, longer than the agent's jobs queue (30s), so the live monitor gets
     # its turn between them instead of going blind behind a queue of waiters.
-    if gate.background_slot(wait=45) is None:
+    # Not while Outlook is frozen, just opened or resting after a freeze, and
+    # only after the last job's breather (outlook_gate, his 30/11 "lighter").
+    if gate.tick_turn("monitor_tick", 45) is None:
         return
     try:
         import win32com.client

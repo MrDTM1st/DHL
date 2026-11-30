@@ -26,7 +26,7 @@ def M(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "win32com.client", client)
     monkeypatch.setitem(sys.modules, "outlook_gate", types.SimpleNamespace(
         single_instance=lambda name: True, self_destruct=lambda s: None, outlook_hung=lambda: False,
-        background_slot=lambda wait: object()))
+        background_slot=lambda wait: object(), tick_turn=lambda name, wait: object()))
     import toolkit_switch
     monkeypatch.setattr(toolkit_switch, "FLAG", str(tmp_path / "toolkit.off"))   # on, whatever this PC's switch says
     monkeypatch.delitem(sys.modules, "monitor_tick", raising=False)

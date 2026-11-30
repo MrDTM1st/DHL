@@ -1084,10 +1084,10 @@ def _bg_jobs():
         # Nothing is booked from here - CTMS is only asked for its own record of what it made
         ("book_retry", ["book_run.py", "retry"], 180, 600, lambda: True),
         # ad hocs whose manifest has come back leave the map
-        ("adhoc_sweep", ["adhoc_booked_sweep.py", "apply"], 300, 600, lambda: True),
+        ("adhoc_sweep", ["adhoc_booked_sweep.py", "apply"], 900, 600, lambda: True),        # was 5 min (his 30/11 "lighter")
         # hauliers' plain "no" replies to a ring-round go to Region 2 > Completed
         # (05/10/2026: "so it doesn't absolutely clutter my inbox")
-        ("decline_sweep", ["decline_sweep.py", "apply"], 600, 300, lambda: True),
+        ("decline_sweep", ["decline_sweep.py", "apply"], 1200, 300, lambda: True),          # was 10 min
         # Phase 2: replies + OOO flags. Also run when monitor_tick
         # flags new mail (_phase2_due). A check after a backlog took 803s on
         # 02/10/2026, so it gets 30 minutes - a killed check saves nothing.
@@ -1100,10 +1100,10 @@ def _bg_jobs():
         # the inbox assistant (inbox_assist.py, his 23/11 "sit in my inbox and notify me when things need to be
         # actioned"): each new email sorted - needs him (the Needs-you card), filed (live mode only), or the desk's -
         # and the rest queued for Claude, which the agent runs outside the gate (_judge_tick)
-        ("inbox_assist", ["inbox_assist.py", "sweep"], 120, 240, lambda: True),
+        ("inbox_assist", ["inbox_assist.py", "sweep"], 300, 240, lambda: True),             # was 2 min: Outlook froze under the pile, 30/11
         # emails nobody has answered yet - the Dashboard's "Emails waiting for you" and its bell (inbox_watch.py, his
         # managers' 11/11 "make sure ... urgent emails and queries are not missed"). Read-only; ~10 s a look
-        ("inbox_watch", ["inbox_watch.py", "scan"], 300, 240, lambda: True),
+        ("inbox_watch", ["inbox_watch.py", "scan"], 600, 240, lambda: True),                # was 5 min (its bell is 30/60/120 min)
         # his reply to the day's Region 2 Updates, drafted into Outlook's Drafts at 15:30 on a working day once their
         # email is in (daily_update.py due - once a day; never sent, he reads it and sends it)
         ("daily_update", ["daily_update.py", "due"], 600, 600, lambda: True),
@@ -1112,7 +1112,7 @@ def _bg_jobs():
         # a booked DTS onto the team's DTS sheet, through the work PC (his 03/11)
         ("dts_sheet", ["dts_sheet.py", "run"], 300, 180, lambda: True),
         # keep the order index fresh
-        ("order_index", ["order_index.py"], 900, 900, lambda: True),
+        ("order_index", ["order_index.py"], 1800, 900, lambda: True),                       # was 15 min
         # capture far-ahead orders onto the wait list (no drafts, no sends)
         ("waitscan", ["build_drafts.py", "waitscan"], 43200, 900, lambda: True),
         # daily safety net: re-enrol emailed-but-untracked orders. OPT-IN via
@@ -1212,7 +1212,9 @@ class BackgroundJobs:
             try:
                 p = subprocess.Popen(
                     [sys.executable, "outlook_gate.py", "run", "--wait", str(BG_GATE_WAIT),
-                     "--timeout", str(timeout)] + args,
+                     "--timeout", str(timeout)]
+                    + (["--keep-on-hang"] if key in SEND_JOBS else [])   # a sending job is never stopped mid-send
+                    + args,
                     cwd=HERE, stdout=out, stderr=subprocess.STDOUT, env=env,
                     creationflags=0x08000000)
             finally:
