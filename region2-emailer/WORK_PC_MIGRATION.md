@@ -256,7 +256,7 @@ point of no overlap.
    Any one part finds the rest. `--no-optional` leaves the switches and
    `cloud.json` in the unpacked folder and says where. Re-run the preflight;
    the state list should now be mostly present.
-5. **Dry-run what does not send.** Three of these are genuinely inert:
+5. **Dry-run what does not send.** These four are genuinely inert:
    ```
    python build_drafts.py            (preview only - never sends)
    python metrics.py                 (the evidence summary)
@@ -352,9 +352,8 @@ outcomes:
    `pip install --index-url https://<mirror>/simple -r requirements.txt`.
 3. **Blocked outright** — use the offline route below.
 
-**The offline route — wheels on a USB stick.** This works regardless of policy,
-and costs nothing extra, because *you have to visit the home PC anyway* for the
-state files in §2 and the cutover in step 6. Do both in one trip.
+**The offline route — wheels built at home.** This works whatever the proxy
+allows, because the packages are downloaded where the internet is open.
 
 On the **home PC** (which already has all four packages and working internet):
 
@@ -364,8 +363,7 @@ pip download -r requirements.txt -d wheels --only-binary :all: ^
     --platform win_amd64 --python-version 312
 ```
 
-Copy the `wheels` folder onto the same USB stick as the state files. Then on the
-**work PC**:
+Get the `wheels` folder across (below), then on the **work PC**:
 
 ```
 pip install --no-index --find-links=wheels -r requirements.txt
