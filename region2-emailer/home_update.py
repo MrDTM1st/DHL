@@ -58,7 +58,11 @@ def update(repo=None, branch=BRANCH, compile_py=py_compile.compile):
     repo = repo or root()
     out = {"ok": False, "said": "", "before": "", "after": "", "changed": []}
     if not repo:
-        out["said"] = "The home PC's code isn't a git checkout, so it can't update itself: clone the repo there."
+        # the work PC (the engine's home from 30/11) has no git: its code comes as the bridge's ZIP, which won't lay
+        # the engine down under a running supervisor
+        out["said"] = ("This PC's code isn't a git checkout, so it can't update itself this way. On the work PC: stop "
+                       "the engine (watchdog, then supervisor), run the bridge's update for everything "
+                       "(ctms_remote.py update --all), then start the supervisor again.")
         return out
     _, before, _ = _git(repo, "rev-parse", "HEAD")
     out["before"] = before[:7]

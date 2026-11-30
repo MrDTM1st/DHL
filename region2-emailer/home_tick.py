@@ -49,11 +49,24 @@ def _sender_smtp(it):
         return s
 
 
+def _inbox(ns):
+    """The DHL mailbox's Inbox - not the profile's default one, which on the home PC was another mailbox (Outlook's
+    default store isn't the DHL one there); on the work PC, where the engine moves (30/11), they are the same."""
+    try:
+        import build_drafts as bd
+        f = bd.sub(bd.dhl_store(ns), "Inbox")
+        if f is not None:
+            return f
+    except Exception:
+        pass
+    return ns.GetDefaultFolder(6)                  # 6 = the Inbox
+
+
 def check_updates(ns):
     team = _team()
     store = site_matching.SiteStore(SITES_PATH)
     prefix = team.get("update_email", {}).get("subject_prefix", "R2 UPDATE")
-    items = ns.GetDefaultFolder(6).Items          # 6 = inbox
+    items = _inbox(ns).Items
     try:
         found = items.Restrict("@SQL=\"urn:schemas:httpmail:subject\" ci_phrasematch '%s'" % prefix)
     except Exception:
@@ -95,7 +108,7 @@ def do_handover(ns):
     orders.discard("")
     if not orders:
         return
-    inbox = ns.GetDefaultFolder(6).Items
+    inbox = _inbox(ns).Items
     try:
         inbox.Sort("[ReceivedTime]", True)
     except Exception:

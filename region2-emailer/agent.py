@@ -43,13 +43,42 @@ def team_config():
         return {"members": [], "me": ""}
 
 
+_OPENER = {}
+
+
+def _opener():
+    """How this PC reaches the dashboard, worked out once. The work PC sits behind DHL's PAC-configured proxy, which
+    urllib can't read on its own (the bridge met it first - ctms_bridge.Desk): its proxy comes out of the PAC as
+    work_pc/pip_here does it. The local control plane is never proxied; a PC with no proxy (the home PC) is as before.
+    The machine's own certificate stores are trusted, so TLS inspection needs nothing extra."""
+    if BASE in _OPENER:
+        return _OPENER[BASE]
+    import ssl
+    from urllib.parse import urlsplit
+    host = (urlsplit(BASE).hostname or "").lower()
+    proxy = None
+    if host not in ("127.0.0.1", "localhost"):
+        try:
+            sys.path.insert(0, os.path.join(HERE, "work_pc"))
+            import pip_here
+            proxy = pip_here.proxy_from_pac()
+        except Exception:
+            proxy = None
+    handler = (urllib.request.ProxyHandler({}) if host in ("127.0.0.1", "localhost") else
+               urllib.request.ProxyHandler({"http": f"http://{proxy}", "https": f"http://{proxy}"}) if proxy else
+               urllib.request.ProxyHandler())
+    _OPENER[BASE] = urllib.request.build_opener(handler,
+                                                urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    return _OPENER[BASE]
+
+
 def _req(path, data=None, timeout=15):
     url = BASE + path
     body = json.dumps(data).encode() if data is not None else None
     req = urllib.request.Request(url, data=body,
                                  headers={"Content-Type": "application/json", "X-Auth": KEY},
                                  method="POST" if data is not None else "GET")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _opener().open(req, timeout=timeout) as r:
         return json.loads(r.read() or b"{}")
 
 
