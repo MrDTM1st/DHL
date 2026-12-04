@@ -401,9 +401,17 @@ def do_send_draft(ns, acct, store, args):
         raise Fail("The draft changed after he was shown it - nothing sent. It is still in Drafts.")
     _use_account(m, acct)
     said = " ".join(str(args.get("said") or "").split())[:300]
+    what = f'sent on his word in the chat: "{said}"' if said else "approved send"
     import send_guard
-    ok, why = send_guard.send(m, f'sent on his word in the chat: "{said}"' if said else "approved send",
-                              draft_copy=False)
+    try:
+        ok, why = send_guard.send(m, what, draft_copy=False)
+    except Exception as e:
+        if "inline response" not in str(e).lower():
+            raise
+        # 04/12: the draft he had open in his reading pane - Outlook refuses Send on an inline response and sends
+        # nothing; popped into its own window first, it goes (book_run does the same for its site emails)
+        m.Display(False)
+        ok, why = send_guard.send(m, what, checked=True, draft_copy=False)
     if not ok:
         raise Fail(f"{why}. Nothing sent - it is still in Drafts.")
     # nothing after Send() may touch the item (24/07): the verdict is the call returning

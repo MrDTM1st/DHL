@@ -244,6 +244,45 @@ def test_send_draft_refuses_a_changed_draft():
             os.remove(log)
 
 
+def test_a_draft_open_in_his_reading_pane_is_popped_out_then_sent():
+    class Inline:
+        Class, Sent, To, CC, BCC, Subject, Body, EntryID = 43, False, "a@x", "", "", "S", "hello", "D8"
+        Attachments = type("A", (), {"Count": 0})()
+        shown, sends = False, 0
+
+        def Display(self, modal=False):
+            self.shown = True
+
+        def Send(self):
+            self.sends += 1
+            if not self.shown:
+                raise Exception("(-2147352567, 'Exception occurred.', (4096, 'Microsoft Outlook', "
+                                "\"This method can't be used with an inline response mail item.\", None, 0, 0))")
+    it = Inline()
+    ns = type("NS", (), {"GetItemFromID": lambda self, i, s: it})()
+    store = type("St", (), {"StoreID": "s"})()
+    M.SEND_LOG, saved = os.path.join(os.environ.get("TEMP", HERE), f"_msl_{os.getpid()}.jsonl"), M.SEND_LOG
+    try:
+        r = M.do_send_draft(ns, None, store, {"id": "D8", "fingerprint": M.fingerprint("a@x", "", "", "S", "hello"),
+                                              "said": "send it"})
+        assert r["to"] == "a@x" and it.shown and it.sends == 2, (r, it.shown, it.sends)
+    finally:
+        if os.path.exists(M.SEND_LOG):
+            os.remove(M.SEND_LOG)
+        M.SEND_LOG = saved
+
+    class Broken(Inline):
+        def Send(self):
+            raise Exception("The operation failed.")
+    it = Broken()
+    ns = type("NS", (), {"GetItemFromID": lambda self, i, s: it})()
+    try:
+        M.do_send_draft(ns, None, store, {"id": "D8", "fingerprint": M.fingerprint("a@x", "", "", "S", "hello")})
+        raise AssertionError("another Outlook error was swallowed")
+    except Exception as e:
+        assert "operation failed" in str(e) and not it.shown
+
+
 def test_read_gives_a_drafts_fingerprint_and_nothing_else_gets_one():
     class Draft:
         Class, Sent, To, CC, BCC, Subject, Body, EntryID = 43, False, "a@x", "b@y", "", "RE: S", "hello", "D7"
