@@ -496,6 +496,18 @@ def test_the_dashboards_pin_and_track_keeps_its_track():
         S._queue.clear()
 
 
+def test_claude_can_take_a_stale_ctms_todo_item_off_and_nothing_else_on_that_page():
+    with S._lock:
+        S._queue.clear()
+    code, body = call("/api/ctms/todo/dismiss", {"id": "t00c80851"}, key=AGENT)
+    assert code == 200, body
+    assert S._queue[-1] == {"action": "ctms_todo_dismiss", "item": "t00c80851", "queued_at": S._queue[-1]["queued_at"]}
+    assert call("/api/ctms/todo/dismiss", {"id": "../x"}, key=AGENT)[0] == 400
+    assert call("/api/ctms/todo/run", {"ids": ["t00c80851"]}, key=AGENT)[0] == 401     # a Run types into CTMS: his
+    with S._lock:
+        S._queue.clear()
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

@@ -2419,8 +2419,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ctms/todo/dismiss":
             # his X on a to-do item (16/11: "... isn't actually an email for details, but you don't know that. I do.
             # So I want to take it off the list") - the home PC takes it off (todo_dismiss.py). Not one in a Run that
-            # is going: that one is being typed into CTMS now
-            if not self._is_dash():
+            # is going: that one is being typed into CTMS now. Claude's key too (04/12, "update the dashboard"): an
+            # item CTMS shows done or long past comes off - only off the list, nothing typed into CTMS, nothing sent
+            if not (self._is_dash() or self._agent_key_ok()):
                 return self._json(401, {"error": "auth"})
             iid = str(data.get("id") or "").strip()
             if not _TODO_ID.fullmatch(iid):
