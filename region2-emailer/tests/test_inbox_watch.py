@@ -47,8 +47,11 @@ def test_working_minutes_skip_nights_weekends_and_bank_holidays():
     assert W.waited_text(510 + 120) == "1 working day 2 h" and W.waited_text(1020) == "2 working days"
 
 
-def test_who_it_is_from_decides_how_soon_it_matters():
+def test_who_it_is_from_decides_how_soon_it_matters(monkeypatch):
     c = ctx()
+    monkeypatch.setattr(W, "updates_reply_wanted", lambda: False)
+    assert W.weigh(msg(subject="RE: Region 2 Updates 11/11", from_name="Sam Boss"), c) is None   # his 04/12: no reply
+    monkeypatch.setattr(W, "updates_reply_wanted", lambda: True)
     assert W.weigh(msg(from_name="Sam Boss (Company)", from_addr="sam.boss@dhl.com"), c) == (
         "urgent", "your manager asks")
     assert W.weigh(msg(subject="RE: Region 2 Updates 11/11", from_name="Sam Boss"), c)[1].startswith("the day's Region 2")
@@ -136,8 +139,9 @@ def test_what_the_tracker_took_in_and_forms_on_the_map_stay_off_but_a_colleague_
     assert W.weigh(dict(msg(id="form", folder="Inbox\\ADHOC"), eid="FORM-EID"), c) is None
 
 
-def test_the_list_puts_what_is_past_its_time_first_and_rings_by_priority():
+def test_the_list_puts_what_is_past_its_time_first_and_rings_by_priority(monkeypatch):
     c = ctx()
+    monkeypatch.setattr(W, "updates_reply_wanted", lambda: True)
     msgs = [msg(id="old-normal", received=NOW - timedelta(hours=3)),                       # 180 min: past 120
             msg(id="new-normal", received=NOW - timedelta(minutes=50)),
             msg(id="boss", from_name="Sam Boss", received=NOW - timedelta(minutes=40)),    # 40 min: past 30

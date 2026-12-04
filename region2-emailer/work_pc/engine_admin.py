@@ -29,6 +29,7 @@ SWITCHES = {
     "bounce_escalate.enabled": "bounce escalations sending by themselves",
     "auto_recover.enabled": "the daily untracked-order sweep",
     "toolkit.off": "the whole toolkit off: nothing touches Outlook",
+    "daily_update.enabled": "the Region 2 Updates reply drafted at 15:30 (off since his 04/12)",
 }
 STARTUP_NAME = "DHL engine watchdog.cmd"
 NO_WINDOW = 0x08000000

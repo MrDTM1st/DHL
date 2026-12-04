@@ -29,6 +29,14 @@ from datetime import datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "_daily_update.json")
+# His 04/12: "For Alex's updates, we don't really send emails back anymore. He just updates it when we're on the next
+# call. So we can stop doing that." - nothing is drafted, and the Dashboard shows no card, unless this switch is on
+ENABLED = os.path.join(HERE, "daily_update.enabled")
+
+
+def enabled():
+    """Whether his Region 2 Updates reply is drafted at all (off since his 04/12)."""
+    return os.path.exists(ENABLED)
 DRAFT_AT = (15, 30)                 # the draft is made then (or as the email lands, if later) - his reply is due by 4-5pm
 DRAFT_UNTIL = 18                    # ...and not after this hour: by then it's the Dashboard's Draft it now
 LOOK_BACK = 21                      # days of mail read for each order's story
@@ -198,7 +206,7 @@ def _story(f):
         if m["dir"] == "out":
             # who it went to - the tracker's contact when Outlook didn't say (an email the batch sent)
             who = " and ".join(nice(n, a, teams) for n, a in m["to"][:2]) or site or "the site"
-            what = "an alt contact" if re.search(r"altern|alt", m["subject"], re.I) else "a site contact"
+            what = "an alt contact" if re.search(r"altern|\balt\b", m["subject"], re.I) else "a site contact"
             text = {"escalate": f"raised with {who} {when:%d/%m} for {what}",
                     "team_out": f"asked {who} {when:%d/%m}", "chase": f"chased {when:%d/%m}"}.get(k, f"emailed {who} {when:%d/%m}")
         else:
@@ -796,6 +804,8 @@ def _earlier_draft(ns, store, st):
 
 def panel(now=None):
     """The Dashboard's card: today's draft - or, before it's made, when their email came in (from the inbox watch)."""
+    if not enabled():
+        return {}                        # no reply by email any more: no card
     now = now or datetime.now()
     st = _state()
     due = "%02d:%02d" % DRAFT_AT
@@ -836,6 +846,10 @@ def main(argv):
         return 0
     if cmd in ("draft", "due"):
         if cmd == "due":
+            if not enabled():
+                print(json.dumps({"ok": True, "said": "The Region 2 Updates reply is off (his 04/12: Alex updates it "
+                                                      "on the next call) - daily_update.enabled turns it back on."}))
+                return 0
             if now.weekday() >= 5 or (now.hour, now.minute) < DRAFT_AT or now.hour >= DRAFT_UNTIL:
                 print(json.dumps({"ok": True, "said": "Not time for the update reply."}))
                 return 0

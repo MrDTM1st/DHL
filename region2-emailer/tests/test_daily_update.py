@@ -240,6 +240,7 @@ def test_the_1530_draft_isnt_made_when_he_has_replied_already(monkeypatch):
 
 def test_the_card_before_and_after_the_draft(monkeypatch, tmp_path):
     monkeypatch.setattr(D, "STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(D, "enabled", lambda: True)
     monkeypatch.setitem(sys.modules, "inbox_watch", types.SimpleNamespace(panel=lambda: {"items": [
         {"why": "a haulier", "received": "11/11 14:00", "from": "Ops"},
         {"why": "the day's Region 2 Updates - your reply is due", "received": "11/11 14:20", "from": "Sam Boss"}]}))
@@ -255,6 +256,7 @@ def test_the_card_before_and_after_the_draft(monkeypatch, tmp_path):
 def test_the_agent_s_job_does_nothing_out_of_hours_or_twice_and_never_opens_outlook_for_it(monkeypatch, tmp_path,
                                                                                             capsys):
     monkeypatch.setattr(D, "STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(D, "enabled", lambda: True)
     monkeypatch.setitem(sys.modules, "build_drafts", None)               # importing it here would fail the test
     said = lambda: json.loads(capsys.readouterr().out.strip().splitlines()[-1])["said"]   # noqa: E731
     assert D.main(["daily_update.py", "due", "--now", "2026-11-11T14:00"]) == 0 and said().startswith("Not time")
@@ -262,6 +264,18 @@ def test_the_agent_s_job_does_nothing_out_of_hours_or_twice_and_never_opens_outl
     assert D.main(["daily_update.py", "due", "--now", "2026-11-11T18:10"]) == 0 and said().startswith("Not time")
     D._save_state({"day": "2026-11-11", "replied": "15:05"})
     assert D.main(["daily_update.py", "due", "--now", "2026-11-11T15:40"]) == 0 and "already" in said()
+
+
+def test_switched_off_nothing_is_drafted_and_no_card_shows(monkeypatch, tmp_path, capsys):
+    # his 04/12: "we don't really send emails back anymore. He just updates it when we're on the next call"
+    monkeypatch.setattr(D, "ENABLED", str(tmp_path / "daily_update.enabled"))
+    monkeypatch.setattr(D, "STATE", str(tmp_path / "state.json"))
+    monkeypatch.setitem(sys.modules, "build_drafts", None)               # Outlook is never opened for it
+    assert D.main(["daily_update.py", "due", "--now", "2026-11-11T15:40"]) == 0
+    assert "is off" in json.loads(capsys.readouterr().out.strip().splitlines()[-1])["said"]
+    assert D.panel(NOW) == {}
+    (tmp_path / "daily_update.enabled").write_text("on")
+    assert D.enabled()
 
 
 def test_drafting_again_knows_a_draft_he_has_written_in():
@@ -279,6 +293,7 @@ def test_drafting_again_knows_a_draft_he_has_written_in():
 def test_the_1530_draft_isnt_made_once_their_email_is_filed(monkeypatch, tmp_path):
     # his rule, 11/11: filed into a folder = dealt with
     monkeypatch.setattr(D, "STATE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(D, "enabled", lambda: True)
     monkeypatch.setitem(sys.modules, "send_order", types.SimpleNamespace())
     their = _Mail("RE: Region 2 Updates 11/11", "Sam Boss", datetime(2026, 11, 11, 14, 20), THEIR_EMAIL)
     done = _Folder("Completed", [their])

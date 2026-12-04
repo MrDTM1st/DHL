@@ -55,6 +55,12 @@ MAX_ITEMS = 40
 REPLIED, FORWARDED = (102, 103), (104,)                 # PR_LAST_VERB_EXECUTED
 UPDATES = re.compile(r"region\s*2\s*update", re.I)       # the day's Region 2 Updates - his reply is due till it's filed
 
+
+def updates_reply_wanted():
+    """His Region 2 Updates answered by email - off since his 04/12 ("we don't really send emails back anymore. He just
+    updates it when we're on the next call"): their email is then no ask of his. daily_update.enabled turns it back on."""
+    return os.path.exists(os.path.join(HERE, "daily_update.enabled"))
+
 URGENT_WORDS = re.compile(
     r"\b(?:urgent(?:ly)?|asap|a\.s\.a\.p|today|tonight|this (?:morning|afternoon|evening)|derail\w*|emergency|"
     r"immediately|chas(?:e|ed|ing)|still waiting|helpdesk|help desk|escalat\w*|complain\w*|first thing|"
@@ -188,6 +194,8 @@ def weigh(msg, ctx):
         return None
     to_me = msg.get("to_me", True)
     if UPDATES.search(subject):
+        if not updates_reply_wanted():
+            return None                   # read on the next call, not answered by email (his 04/12)
         return "urgent", "the day's Region 2 Updates - your reply is due"
     if _for_someone_else(words, ctx["my_names"]):
         return None                   # "Hi David, ..." - not his to answer
