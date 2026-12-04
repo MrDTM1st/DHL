@@ -33,15 +33,21 @@ take outlook_gate's background slot (a skipped send is a silent failure).
 import hashlib
 import html
 import json
+import os
 import re
 import sys
 from datetime import datetime, timedelta
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 DHL_SMTP = "delali.opoku@dhl.com"
 MAX_LIMIT = 100
 MAX_SCAN = 3000
 MAX_BODY = 60_000
 MAX_THREAD = 25
+MAX_MOVE = 50
+# Every email the inbox clean-up files, with its new EntryID, so a filing can be put back (the same log the home PC's
+# clean-up kept before 30/11; it moved here with the state)
+CLEANUP_LOG = os.path.join(HERE, "_inbox_cleanup_log.jsonl")
 
 FOLDER_IDS = {"inbox": 6, "sent": 5, "sent items": 5, "drafts": 16, "deleted": 3,
               "deleted items": 3, "outbox": 4, "junk": 23, "junk email": 23}
@@ -230,11 +236,22 @@ def do_folders(store, args):
     return {"folders": out[:400]}
 
 
+def _parse_when(text):
+    """'2026-12-01T15:00' (a search's own "when") -> datetime; None for anything else."""
+    try:
+        return datetime.strptime(str(text or "").strip()[:16], "%Y-%m-%dT%H:%M")
+    except ValueError:
+        return None
+
+
 def do_search(store, args):
     folder = _folder(store, args.get("folder") or "Inbox")
     days = clamp(args.get("days"), 1, 365, 14)
     limit = clamp(args.get("limit"), 1, MAX_LIMIT, 20)
     since = datetime.now() - timedelta(days=days)
+    # the next page of a long folder (04/12: an Inbox of more than 100): only mail from this minute or earlier - the
+    # last minute of the page before comes again, so nothing that shares it is lost (the ids tell the repeats apart)
+    before = _parse_when(args.get("before"))
     query = str(args.get("query") or "").strip()
     sender = str(args.get("sender") or "").strip().lower()
     unread = bool(args.get("unread"))
@@ -253,9 +270,12 @@ def do_search(store, args):
         try:
             if getattr(it, "Class", 0) == 43:        # 43 = MailItem
                 t = getattr(it, "ReceivedTime", None) or getattr(it, "SentOn", None)
-                if t is not None and datetime(t.year, t.month, t.day, t.hour, t.minute) < since:
+                dt = datetime(t.year, t.month, t.day, t.hour, t.minute) if t is not None else None
+                if dt is not None and dt < since:
                     break                            # sorted newest first: the rest are older
-                if unread and not it.UnRead:
+                if before and dt is not None and dt > before:
+                    pass                             # newer than the page asked for
+                elif unread and not it.UnRead:
                     pass
                 elif sender and sender not in (str(it.SenderName or "").lower() + " " + _sender(it).lower()):
                     pass
@@ -377,6 +397,63 @@ def do_send_draft(ns, acct, store, args):
     return {"said": f"sent to {now['to']}", "to": now["to"], "subject": now["subject"]}
 
 
+def _received(it):
+    t = getattr(it, "ReceivedTime", None) or getattr(it, "SentOn", None)
+    try:
+        return f"{t.day:02d}/{t.month:02d} {t.hour:02d}:{t.minute:02d}"
+    except AttributeError:
+        return ""
+
+
+def _log_move(entry, path=None):
+    try:
+        with open(path or CLEANUP_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass                         # a filing that can't be logged still happened: the answer lists it
+
+
+def do_move(ns, store, args):
+    """His inbox clean-up through the channel (04/12: the home Outlook is blocked): emails filed OUT of the Inbox into one
+    folder, or put back INTO the Inbox (undoing a filing). Nothing else is moved - an email that has left the Inbox
+    since it was looked at stays where it is, and says so. Each move is logged with its new EntryID."""
+    ids = args.get("ids") or ([args["id"]] if args.get("id") else [])
+    ids = [str(i).strip() for i in ids if str(i or "").strip()]
+    if not ids:
+        raise Fail("Nothing to move: give the ids (from search).")
+    if len(ids) > MAX_MOVE:
+        raise Fail(f"At most {MAX_MOVE} at a time ({len(ids)} given).")
+    name = str(args.get("folder") or "").strip()
+    if not name:
+        raise Fail("Which folder? e.g. Inbox/DHL or Inbox/Regions/Region 2/Completed")
+    dest = _folder(store, name)
+    inbox = store.GetDefaultFolder(6)
+    putting_back = str(dest.EntryID) == str(inbox.EntryID)
+    moved, left = [], []
+    for i in ids:
+        try:
+            it = _item(ns, store, i)
+        except Fail as e:
+            left.append({"id": i, "why": str(e)})
+            continue
+        here = it.Parent
+        if str(here.EntryID) == str(dest.EntryID):
+            left.append({"id": i, "why": f"already in {name}"})
+            continue
+        if not putting_back and str(here.EntryID) != str(inbox.EntryID):
+            left.append({"id": i, "why": f"not in the Inbox any more (it is in {here.Name}) - left where it is"})
+            continue
+        subject, sender, received = str(it.Subject or ""), str(getattr(it, "SenderName", "") or ""), _received(it)
+        new = it.Move(dest)
+        new_id = str(new.EntryID)
+        moved.append({"old_id": i, "id": new_id, "subject": subject})
+        _log_move({"at": datetime.now().strftime("%d/%m/%Y %H:%M:%S"), "from": str(here.Name), "to": name,
+                   "new_eid": new_id, "subject": subject, "sender": sender, "received": received,
+                   "kind": str(args.get("kind") or "")})
+    return {"folder": name, "moved": moved, "left": left,
+            "said": f"{len(moved)} moved to {name}" + (f", {len(left)} left where they were" if left else "")}
+
+
 def run(cmd):
     action = cmd.get("action")
     args = cmd.get("args") if isinstance(cmd.get("args"), dict) else {}
@@ -391,6 +468,8 @@ def run(cmd):
         return do_draft(app, ns, acct, store, args)
     if action == "send_draft":
         return do_send_draft(ns, acct, store, args)
+    if action == "move":
+        return do_move(ns, store, args)
     raise Fail(f"Unknown mail action '{action}'.")
 
 

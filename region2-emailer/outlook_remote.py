@@ -4,7 +4,7 @@ The DHL work mailbox (Outlook on the home PC), from a Claude session.
     python outlook_remote.py status                       channel on? home PC answering? sends waiting
     python outlook_remote.py folders
     python outlook_remote.py search "MAN-1234" [--folder Inbox] [--days 14] [--limit 20]
-                                                [--from someone] [--unread]
+                                                [--from someone] [--unread] [--before 2026-12-01T15:00]
     python outlook_remote.py read ID [--thread]           one message in full, or its whole conversation
     python outlook_remote.py draft --to a@x --subject S --body "..." [--cc] [--bcc]
                                                 [--reply-to ID [--reply-all]] [--forward ID]
@@ -14,6 +14,9 @@ The DHL work mailbox (Outlook on the home PC), from a Claude session.
                                                 drafts it AND asks for Delali's OK on the dashboard;
                                                 it goes only when he presses Send there
     python outlook_remote.py pending                      the sends waiting for (or past) his OK
+    python outlook_remote.py move ID [ID ...] --folder "Inbox/Regions/Region 2/Completed" [--kind K]
+                                                his inbox clean-up: emails filed out of the Inbox (up to 50),
+                                                or put back with --folder Inbox; each one logged for undo
 
 IDs are the "id" from search / read. Address and key: desk_client.py (cloud.json
 on the home PC; CTMS_DESK_URL/KEY or the Railway CLI in a cloud session).
@@ -146,7 +149,7 @@ def run(a):
         return 0
     if a.cmd == "search":
         out(ask("search", {"query": a.query or "", "folder": a.folder, "days": a.days, "limit": a.limit,
-                           "sender": a.sender or "", "unread": a.unread}))
+                           "sender": a.sender or "", "unread": a.unread, "before": a.before or ""}))
         return 0
     if a.cmd == "read":
         out(ask("read", {"id": a.id, "thread": a.thread}))
@@ -158,6 +161,9 @@ def run(a):
         return 0
     if a.cmd == "send":
         return cmd_send(a)
+    if a.cmd == "move":
+        out(ask("move", {"ids": a.ids, "folder": a.folder, "kind": a.kind or ""}))
+        return 0
     raise Stop(f"unknown command {a.cmd}")
 
 
@@ -180,9 +186,14 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--from", dest="sender")
     p.add_argument("--unread", action="store_true")
+    p.add_argument("--before", help="the next page: mail from this minute or earlier, e.g. 2026-12-01T15:00")
     p = sub.add_parser("read")
     p.add_argument("id")
     p.add_argument("--thread", action="store_true")
+    p = sub.add_parser("move")
+    p.add_argument("ids", nargs="+")
+    p.add_argument("--folder", required=True)
+    p.add_argument("--kind", default="")
     for name in ("draft", "send"):
         p = sub.add_parser(name)
         p.add_argument("--to")

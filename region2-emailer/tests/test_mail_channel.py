@@ -225,6 +225,121 @@ def test_outlook_remote_end_to_end():
     t.join()
 
 
+# ---- his inbox clean-up through the channel (04/12: the home Outlook is blocked) ----
+class _Folder:
+    def __init__(self, eid, name, kids=()):
+        self.EntryID, self.Name, self.Folders = eid, name, list(kids)
+
+
+def _mailbox():
+    """A made-up DHL store: Inbox with DHL under it, an NR folder, and the emails by EntryID."""
+    from datetime import datetime as _dt
+    dhl = _Folder("F-DHL", "DHL")
+    inbox = _Folder("F-IN", "Inbox", [dhl])
+    nr = _Folder("F-NR", "NR")
+    items = {}
+
+    class Item:
+        def __init__(self, eid, parent, subject):
+            self.EntryID, self.Parent, self.Subject, self.SenderName = eid, parent, subject, "Someone"
+            self.ReceivedTime = _dt(2026, 12, 3, 14, 38)
+            items[eid] = self
+
+        def Move(self, dest):
+            return Item("N-" + self.EntryID, dest, self.Subject)      # Outlook gives the moved copy a new EntryID
+
+    Item("A", inbox, "Teams notice")
+    Item("B", nr, "filed already")
+
+    class Store:
+        StoreID = "S"
+
+        def GetDefaultFolder(self, n):
+            return inbox if n == 6 else None
+
+        def GetRootFolder(self):
+            return _Folder("ROOT", "root", [inbox, nr])
+
+    class NS:
+        def GetItemFromID(self, eid, sid):
+            return items[eid]
+
+    return NS(), Store(), items, inbox, dhl
+
+
+def test_move_files_only_inbox_mail_logs_each_one_and_can_put_it_back(tmp_path):
+    ns, store, items, inbox, dhl = _mailbox()
+    log = tmp_path / "log.jsonl"
+    keep = M.CLEANUP_LOG
+    M.CLEANUP_LOG = str(log)
+    try:
+        r = M.do_move(ns, store, {"ids": ["A", "B", "nope"], "folder": "Inbox/DHL", "kind": "teams"})
+        assert [m["old_id"] for m in r["moved"]] == ["A"] and r["moved"][0]["id"] == "N-A"
+        assert items["N-A"].Parent is dhl
+        why = {x["id"]: x["why"] for x in r["left"]}
+        assert "not in the Inbox" in why["B"] and items["B"].Parent.Name == "NR"      # already filed: left alone
+        assert "No message" in why["nope"]
+        entry = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+        assert (entry["from"], entry["to"], entry["new_eid"], entry["kind"], entry["received"]) == \
+            ("Inbox", "Inbox/DHL", "N-A", "teams", "03/12 14:38")
+        back = M.do_move(ns, store, {"ids": ["N-A"], "folder": "Inbox"})            # a filing put back
+        assert back["moved"][0]["id"] == "N-N-A" and items["N-N-A"].Parent is inbox
+        assert len(log.read_text(encoding="utf-8").splitlines()) == 2
+    finally:
+        M.CLEANUP_LOG = keep
+
+
+def test_move_wants_ids_and_a_folder_and_takes_at_most_fifty():
+    ns, store, *_ = _mailbox()
+    for args in ({"folder": "Inbox/DHL"}, {"ids": ["A"]}, {"ids": [str(i) for i in range(51)], "folder": "Inbox/DHL"}):
+        try:
+            M.do_move(ns, store, args)
+            raise AssertionError(f"moved with {args}")
+        except M.Fail:
+            pass
+
+
+def test_search_pages_back_with_before_and_repeats_only_the_shared_minute():
+    from datetime import datetime as _dt
+
+    class It:
+        Class, UnRead, Body = 43, True, ""
+
+        def __init__(self, eid, minute):
+            self.EntryID, self.Subject, self.SenderName = eid, eid, "Someone"
+            self.ReceivedTime = _dt(2026, 12, 1, 15, minute)
+
+    class Items(list):
+        def Sort(self, *a):
+            pass
+
+        def GetFirst(self):
+            self.i = 0
+            return self[0] if self else None
+
+        def GetNext(self):
+            self.i += 1
+            return self[self.i] if self.i < len(self) else None
+
+    inbox = type("F", (), {"Items": Items([It("e", 5), It("d", 4), It("c", 3), It("b", 3), It("a", 1)]),
+                           "DefaultItemType": 0, "Name": "Inbox", "FolderPath": "\\\\x\\Inbox"})()
+    store = type("S", (), {"GetDefaultFolder": lambda self, n: inbox})()
+    keep = M.datetime
+    first = M.do_search(store, {"folder": "Inbox", "days": 365, "limit": 3})
+    assert [m["id"] for m in first["messages"]] == ["e", "d", "c"] and first["more"]
+    nxt = M.do_search(store, {"folder": "Inbox", "days": 365, "limit": 3, "before": first["messages"][-1]["when"]})
+    assert [m["id"] for m in nxt["messages"]] == ["c", "b", "a"]          # c again (same minute as b), then older
+    assert M._parse_when("nonsense") is None and M.datetime is keep
+
+
+def test_claude_can_queue_a_move_and_still_nothing_off_the_list():
+    fresh()
+    code, d = call("/api/mail/command", {"action": "move", "args": {"ids": ["A"], "folder": "Inbox/DHL"}}, key=AGENT)
+    assert code == 200 and d.get("ok")
+    assert call("/api/mail/command", {"action": "delete", "args": {"ids": ["A"]}}, key=AGENT)[0] == 400
+    fresh()
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

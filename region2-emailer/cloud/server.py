@@ -170,7 +170,8 @@ _ctms_cv = threading.Condition(_lock)
 #   the home PC (AGENT)    pulls the commands (/api/mail/next) and answers them
 # Everything is in memory: mail text passes through and is dropped (results
 # after _MAIL_KEEP seconds, the newest _MAIL_MAX_RESULTS only).
-MAIL_CLAUDE = ("search", "read", "folders", "draft", "send")
+MAIL_CLAUDE = ("search", "read", "folders", "draft", "send",
+               "move")                   # his inbox clean-up (04/12): out of the Inbox into a folder, or back; logged
 _MAIL_TTL = 120              # an unclaimed command expires: the home PC is away
 _MAIL_KEEP = 600             # a result is held this long for its asker
 _MAIL_MAX_RESULTS = 30
