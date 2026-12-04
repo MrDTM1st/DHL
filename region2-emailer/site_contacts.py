@@ -17,6 +17,21 @@ KEEP = 3000          # orders remembered; the oldest drop off first
 
 # A UK number: +44 / 0044 / 0, then 9-10 more digits with spaces, dots, dashes or brackets between.
 PHONE_RE = re.compile(r"(?:\+44\s?\(?0?\)?|0044\s?|0)(?:[\s.\-()]*\d){9,10}")
+# Excel keeps a number cell as a number, so 07700 900123 can come out of the extract as 7700900123 - its 0 gone (his
+# 04/12: the orders pinned from the chat had no site numbers; 7117320's contact read "phone: 7354..."). Exactly ten
+# digits starting 1, 2 or 7 in the phone column, or after a "phone:" label, is that number: the 0 goes back on. Never
+# a bare ten digits anywhere else - an order or a ref is not a phone.
+BARE_RE = re.compile(r"^([127]\d{9})(?:\.0+)?$")
+LABELLED_RE = re.compile(r"\b(?:phone|tel|mobile|mob)\b\s*[:.]?\s*([127](?:[\s.\-]*\d){9})(?![\d])", re.I)
+
+
+def _zero_back(dphone, field):
+    """The number with its leading 0 put back, or "" (see BARE_RE)."""
+    m = BARE_RE.match(re.sub(r"[\s\-]", "", str(dphone or "")))
+    if m:
+        return "0" + m.group(1)
+    m = LABELLED_RE.search(field)
+    return "0" + re.sub(r"\D", "", m.group(1)) if m else ""
 
 
 def contact_of(dcon, dphone=""):
@@ -27,7 +42,7 @@ def contact_of(dcon, dphone=""):
     if "@" in name:                     # no name at all - just an address
         name = ""
     m = PHONE_RE.search(str(dphone or "")) or PHONE_RE.search(field)
-    phone = re.sub(r"\s+", " ", m.group(0)).strip() if m else ""
+    phone = re.sub(r"\s+", " ", m.group(0)).strip() if m else _zero_back(dphone, field)
     return name, phone
 
 

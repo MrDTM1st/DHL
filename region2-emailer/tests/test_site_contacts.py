@@ -27,6 +27,16 @@ class ContactOf(unittest.TestCase):
         self.assertEqual(sc.contact_of("email: someone@example.com", ""), ("", ""))
         self.assertEqual(sc.contact_of(None, None), ("", ""))
 
+    def test_a_number_that_lost_its_leading_zero_in_excel_gets_it_back(self):
+        # his 04/12: the extract's number cells drop the 0 - "phone: 7354..." gave no number at all
+        self.assertEqual(sc.contact_of("Sam Example email: sam@example.com phone: 7700900123", ""),
+                         ("Sam Example", "07700900123"))
+        self.assertEqual(sc.contact_of("Sam Example", 7700900456.0)[1], "07700900456")     # a number cell, as a float
+        self.assertEqual(sc.contact_of("Sam Example", "7700 900456")[1], "07700900456")
+        self.assertEqual(sc.contact_of("Jo Test tel: 1632 960123", "")[1], "01632960123")
+        self.assertEqual(sc.contact_of("Sam Example ref 7700900123", "")[1], "")            # unlabelled: not a phone
+        self.assertEqual(sc.contact_of("Sam Example", "77009001234")[1], "")                # eleven digits: no
+
     def test_order_numbers_are_not_phones(self):
         self.assertEqual(sc.contact_of("Order 6000001 for site 12/11/2026", "")[1], "")
 
