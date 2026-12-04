@@ -177,8 +177,12 @@ def test_a_pasted_row_shows_in_every_yellow_cell_but_the_notes():
 
 
 def test_the_tracker_row_is_the_yellow_cells_in_their_order_with_notes_blank():
-    assert B.row_text(TRIP, "ACME_DH", NOW) == "MAN-01000001\tACME_DH\t450.00\tDelali\t\tN"
-    soon = dict(TRIP, collect="03/11/26 08:00")
+    # the cost is only the carrier costs read back (total) - never the Create Trip box's figure (his 04/12)
+    assert B.row_text(dict(TRIP, total="512.40"), "ACME_DH", NOW) == "MAN-01000001\tACME_DH\t512.40\tDelali\t\tN"
+    assert B.row_text(TRIP, "ACME_DH", NOW) == "MAN-01000001\tACME_DH\t\tDelali\t\tN"
+    assert B.hand_row(TRIP, "ACME_DH", NOW) == ("MAN-01000001, ACME_DH, <the carrier costs on its Finance tab>, "
+                                              "Delali, , N")
+    soon = dict(TRIP, collect="03/11/26 08:00", total="450.00")
     assert B.row_text(soon, "ACME_DH", NOW).endswith("\tY")
 
 

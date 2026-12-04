@@ -21,8 +21,12 @@ ROWS = B.tracker_rows
 DATE = "06/11/2026"
 JOB = {"record": "9000001|06/11/2026", "orders": ["9000001"], "date": DATE, "carrier": "ABCHAULAGE_DH",
        "trailer": "NR_ARTIC_FL", "haulier": "ABC Haulage", "vehicles": 1}
+# a trip as the work PC answers once it is accepted: its carrier costs read back off the Finance tab's Payments
 TRIP = {"manifest": "MAN-01000001", "status": "ACCEPTED", "cost": "450.00", "revenue": "600",
-        "collect": "06/11/26 07:30", "deliver": "06/11/26 08:30"}
+        "collect": "06/11/26 07:30", "deliver": "06/11/26 08:30",
+        "charges": [{"kind": "Trip Haul Ma", "amount": "450.00"}], "total": "450.00"}
+# ...and one whose carrier costs couldn't be read back: only the Create Trip box's figure
+UNREAD = {k: v for k, v in TRIP.items() if k not in ("charges", "total")}
 
 
 @pytest.fixture
@@ -418,7 +422,7 @@ def test_a_trip_with_no_cost_on_file_leaves_the_row_to_him_rather_than_type_it_b
     J.asked(k, 5)
     R = FakeR(held=({"ok": True, "detail": "Booked 9000001 in 50s: MAN-01000009 ACCEPTED"}, None))
     res = B.book(dict(JOB), R=R)                              # the payload had gone: manifests from the words alone
-    assert res["ok"] and "cost of MAN-01000009 isn't known" in res["said"]
+    assert res["ok"] and "MAN-01000009's carrier costs weren't read back" in res["said"]   # held, never blank
     assert not any(s[0] == "row" for s in steps)
 
 
@@ -679,14 +683,17 @@ def test_charges_that_dont_come_to_the_quote_fail():
     assert not ok and said == "MAN-01000001's charges come to 950.00 (Trip Haul Ma 900.00, NIGHT 50.00), not the 900 quote"
 
 
-def test_charges_not_read_back_fail_only_with_something_to_check_them_against():
-    ok, said = B.cost_check({"orders": ["9000001"]}, {}, [TRIP])
-    assert ok and said == "MAN-01000001 450.00 (its Create Trip box's figure - not read back)"
-    ok, said = B.cost_check(HIAB_JOB, {}, [TRIP])
-    assert not ok and "weren't read back from CTMS (its Create Trip box said 450.00): check a HIAB charge is on it" in said
-    ok, said = B.cost_check({}, {"haulage": 900}, [TRIP])
+def test_charges_not_read_back_always_fail_so_no_unread_cost_reaches_the_sheet():
+    # his 04/12: three manifests' costs went on the DigiHaul sheet wrong - "You read the actual cost in carrier costs in
+    # the finance tab". The Create Trip box's figure is never a row's cost, quote or no quote.
+    ok, said = B.cost_check({"orders": ["9000001"]}, {}, [UNREAD])
+    assert not ok and said.startswith("MAN-01000001's carrier costs weren't read back (its Create Trip box said 450.00, "
+                                      "which isn't the carrier cost) - read its carrier costs on the trip's Finance tab")
+    ok, said = B.cost_check(HIAB_JOB, {}, [UNREAD])
+    assert not ok and "which isn't the carrier cost): check a HIAB charge is on it - read" in said
+    ok, said = B.cost_check({}, {"haulage": 900}, [UNREAD])
     assert not ok and "check they come to the 900 quote" in said
-    two = [_charged(("Trip Haul Ma", 300.0), ("HIAB", 70.0)), dict(TRIP, manifest="MAN-01000002", charges=[
+    two = [_charged(("Trip Haul Ma", 300.0), ("HIAB", 70.0)), dict(UNREAD, manifest="MAN-01000002", charges=[
         {"kind": "Trip Haul Ma", "amount": "300.00"}, {"kind": "HIAB", "amount": None}])]
     ok, said = B.cost_check(HIAB_JOB, {}, two)
     assert not ok and said == "MAN-01000002: a charge line couldn't be read (Trip Haul Ma 300.00, HIAB ?) - look at its Payments in CTMS"

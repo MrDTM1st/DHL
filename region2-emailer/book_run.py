@@ -430,12 +430,25 @@ def in_name_box(before, after):
     return _changed(before, after, NAME_AT) >= CHANGED and _changed(before, after, FORMULA_AT) < CHANGED
 
 
+COST_WHERE = "its carrier costs on the trip's Finance tab in CTMS (Planning > the trip > Finance > Payments)"
+
+
 def row_text(trip, carrier, now):
-    """B manifest, C the carrier code, D the cost, E the planner, F left blank, G Urgent. The cost is what CTMS charges
-    once the trip is accepted, read back off its Payments, when the work PC could read it - not the Create Trip box's
-    figure, which leaves out what CTMS adds (his 27/11: a third of the real charge went on the tracker that way)."""
-    return "\t".join([trip["manifest"], carrier, str(trip.get("total") or trip.get("cost") or ""), PLANNER, "",
+    """B manifest, C the carrier code, D the cost, E the planner, F left blank, G Urgent. The cost is ONLY the trip's
+    carrier costs, read back off its Finance tab's Payments once it is accepted - never the Create Trip box's figure,
+    which leaves out what CTMS adds (his 27/11: a third of the real charge went on the tracker that way; his 04/12, three
+    manifests' costs wrong on the sheet again: "You read the actual cost in carrier costs in the finance tab").
+    Not read back: D is left empty, and the row is never written that way (cost_check fails, the step holds)."""
+    return "\t".join([trip["manifest"], carrier, str(trip.get("total") or ""), PLANNER, "",
                       "Y" if is_urgent(trip.get("collect"), now) else "N"])
+
+
+def hand_row(trip, carrier, now):
+    """A row for him to type, as words: the cost from CTMS's Finance tab where it wasn't read back."""
+    cells = row_text(trip, carrier, now).split("\t")
+    if not cells[2]:
+        cells[2] = "<the carrier costs on its Finance tab>"
+    return ", ".join(cells)
 
 
 # -- the cost, checked once the trip is accepted (his 27/11)
@@ -478,13 +491,13 @@ def cost_check(rec, job, trips):
         charges = t.get("charges") or []
         total = _money(t.get("total"))
         if not charges:
-            if quote is not None or lift:
-                wrong.append(f"{man}'s charges weren't read back from CTMS (its Create Trip box said {t.get('cost') or '?'})"
-                             + (f": check they come to the {quote:g} quote" if quote is not None else "")
-                             + (" and" if quote is not None and lift else ":" if lift else "")
-                             + (f" check a {_gear(lift)} charge is on it" if lift else "") + " - its Payments in CTMS")
-            else:
-                told.append(f"{man} {t.get('cost') or '?'} (its Create Trip box's figure - not read back)")
+            # never passed on the Create Trip box's figure (his 04/12: three manifests' costs wrong on the sheet): with
+            # nothing read back there is no cost for the DigiHaul row, so the check fails and the row waits for him
+            wrong.append(f"{man}'s carrier costs weren't read back (its Create Trip box said {t.get('cost') or '?'}, "
+                         f"which isn't the carrier cost)"
+                         + (f": check they come to the {quote:g} quote" if quote is not None else "")
+                         + (" and" if quote is not None and lift else ":" if lift else "")
+                         + (f" check a {_gear(lift)} charge is on it" if lift else "") + " - read " + COST_WHERE)
             continue
         lines = ", ".join(f"{c.get('kind')} {c.get('amount') or '?'}" for c in charges)
         kinds = " ".join(str(c.get("kind") or "").upper() for c in charges)
@@ -1153,14 +1166,15 @@ def follow(k, R=None, now=None, auto=False, only=None):
                 # not even once the check is Done by hand, the price having been put right in CTMS since it was read
                 J.step(k, name, False, "held: the cost check didn't pass - typed by hand with the right price")
                 said.append("DigiHaul NOT written: the cost check didn't pass, so CTMS's figure isn't put in front of "
-                            "the haulier. By hand, with the right price: "
-                            + " | ".join(row_text(t, carrier, now).replace("\t", ", ") for t in todo) + ".")
+                            "the haulier. By hand, with the right price (" + COST_WHERE + "): "
+                            + " | ".join(hand_row(t, carrier, now) for t in todo) + ".")
                 continue
-            nocost = [t["manifest"] for t in todo if t.get("total") in (None, "") and t.get("cost") in (None, "")]
+            nocost = [t["manifest"] for t in todo if t.get("total") in (None, "")]
             if nocost:
-                J.step(k, name, False, f"the cost of {and_list(nocost)} isn't known here: type the row by hand")
-                said.append(f"DigiHaul NOT written: the cost of {and_list(nocost)} isn't known here. By hand: "
-                            + " | ".join(row_text(t, carrier, now).replace("\t", ", ") for t in todo) + ".")
+                # the only cost a row carries is the carrier costs read back off the Finance tab (his 04/12)
+                J.step(k, name, False, f"the carrier costs of {and_list(nocost)} weren't read back: type the row by hand")
+                said.append(f"DigiHaul NOT written: the carrier costs of {and_list(nocost)} weren't read back. Read "
+                            + COST_WHERE + ", then by hand: " + " | ".join(hand_row(t, carrier, now) for t in todo) + ".")
                 continue
             R = R or _client()
             rows, why = 0, ""
@@ -1183,7 +1197,7 @@ def follow(k, R=None, now=None, auto=False, only=None):
             J.step(k, name, not left_, why + look if left_ else why)
             said.append(f"DigiHaul: {rows} row(s) written" + (f", but {why}." if why else ".") if not left_ else
                         f"DigiHaul: {rows} of {len(todo)} row(s) written, {why}. Retry, or by hand: "
-                        + " | ".join(row_text(t, carrier, now).replace("\t", ", ") for t in left_) + "." + look)
+                        + " | ".join(hand_row(t, carrier, now) for t in left_) + "." + look)
         elif name == "pass_email":
             def go():
                 if (tried or started) and sent_already(mans, to_has=PASS_DOMAIN):
