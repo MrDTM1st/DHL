@@ -4334,6 +4334,31 @@ def test_state_fetch_keeps_no_zip_that_came_cut_short_and_says_how_far_it_got(tm
     assert os.listdir(tmp_path) == ["state-cutover.1of2.zip"]
 
 
+def test_the_home_pc_can_ask_for_the_engine_jobs_without_claude_can_act():
+    fresh()
+    for body in ({"action": "engine", "option": "status"}, {"action": "switch", "option": "look_only.on", "on": False},
+                 {"action": "preflight"}, {"action": "autostart", "on": True}):
+        code, d = call("/api/ctms/command", body, key=AGENT)
+        assert code == 200 and d.get("ok"), (body, d)
+    got = [(c["action"], c.get("option"), c.get("on")) for c in S._ctms["queue"]]
+    assert got == [("engine", "status", None), ("switch", "look_only.on", False), ("preflight", None, None),
+                   ("autostart", None, True)]
+    fresh()
+
+
+def test_the_bridge_runs_a_switch_job_and_refuses_one_off_the_list(tmp_path, monkeypatch):
+    import engine_admin
+    monkeypatch.setattr(engine_admin, "ENGINE", str(tmp_path))
+    (tmp_path / "look_only.on").write_text("", encoding="utf-8")
+    desk = _StateDesk({})
+    b = B.Bridge(desk, 1, "")
+    b.handle({"action": "switch", "id": 5, "option": "look_only.on", "on": False})
+    assert desk.results[-1]["ok"] and not (tmp_path / "look_only.on").exists()
+    b.handle({"action": "switch", "id": 6, "option": "..\\tracker.json", "on": True})
+    assert not desk.results[-1]["ok"] and "isn't one of the switches" in desk.results[-1]["detail"]
+    assert os.listdir(tmp_path) == []
+
+
 def test_state_fetch_with_nothing_on_the_dashboard_says_to_push_first(tmp_path):
     said = []
     B.Bridge(_StateDesk({"tracker.json": b"{}"}), 1, "").state_fetch(

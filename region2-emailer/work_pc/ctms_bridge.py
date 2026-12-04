@@ -103,6 +103,7 @@ import ctms_update
 import ctms_window
 import pip_here
 import dts_book
+import engine_admin
 import shared_folder
 from ctms_capture import SCREENS
 from ctms_probe import DEBUG_PORT, find_browser, port_open
@@ -155,7 +156,8 @@ STOP_ASK_SECONDS = 4    # how long a running Book waits to hear whether Stop was
 CHECK_ORDERS = 40       # orders one CTMS look-up takes (the map holds a few dozen at most)
 CHECK_SECONDS = 360     # ... and the longest it runs: what is looked up by then still goes to the map
 ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date",
-         "state_fetch")             # the engine's state zips from the dashboard into the toolkit folder (30/11)
+         "state_fetch",             # the engine's state zips from the dashboard into the toolkit folder (30/11)
+         "engine", "switch", "preflight", "autostart")   # the engine's chores, named (engine_admin.py, 04/12)
 ACTIONS = OBSERVE + READ + DRIVE + ADMIN
 # The engine's state zips (collect_state.py backup --push on the PC handing the engine over). Edge on this PC does not
 # save the dashboard's downloads (30/11), so the bridge fetches them: only names like these, only into the toolkit folder
@@ -1741,6 +1743,8 @@ class Bridge:
             return done(True, said, got)
         if action == "state_fetch":
             return self.state_fetch(cmd, done)
+        if action in ("engine", "switch", "preflight", "autostart"):
+            return self.engine_job(action, cmd, done)
         self.refresh(force=True)
         self.scan_window(force=True)
         try:
@@ -1955,6 +1959,39 @@ class Bridge:
             if isinstance(e, (ConnectionError, TimeoutError)):
                 self._detach()              # the socket is suspect - reattach on the next look
             return done(False, friendly(e))
+
+    def engine_job(self, action, cmd, done):
+        """The engine's chores as named jobs (engine_admin.py): status / stop / start / restart, one switch file, the
+        preflight's report, the line in his Startup folder. Nothing else - never a command of the caller's choosing."""
+        try:
+            if action == "engine":
+                what = str(cmd.get("option") or "status").strip().lower()
+                if what == "status":
+                    said, payload = engine_admin.status()
+                    return done(True, said, payload)
+                if what in ("stop", "restart"):
+                    ok, said, payload = engine_admin.stop()
+                    if not ok or what == "stop":
+                        return done(ok, said, payload)
+                    ok, said2, payload = engine_admin.start()
+                    return done(ok, f"{said} {said2}", payload)
+                if what == "start":
+                    ok, said, payload = engine_admin.start()
+                    return done(ok, said, payload)
+                return done(False, f"engine '{what[:20]}'? It does status, stop, start or restart.")
+            if action == "switch":
+                said = engine_admin.set_switch(cmd.get("option"), bool(cmd.get("on")), cmd.get("text") or "")
+                return done(True, said, {"kind": "switch", "switches": engine_admin.switches()})
+            if action == "preflight":
+                ok, said, payload = engine_admin.preflight()
+                return done(ok, said, payload)
+            if action == "autostart":
+                return done(True, engine_admin.autostart(bool(cmd.get("on"))))
+        except ValueError as e:
+            return done(False, str(e))
+        except Exception as e:
+            return done(False, f"{action}: {type(e).__name__}: {str(e)[:300]}")
+        return done(False, f"'{action}' isn't an engine job.")
 
     def state_fetch(self, cmd, done, dest=None):
         """The engine's state zips from the dashboard's Files list into the toolkit folder (the one above this), for

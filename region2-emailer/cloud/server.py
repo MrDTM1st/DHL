@@ -96,7 +96,8 @@ CTMS_DRIVE = ("steps", "paste",          # a batch of the window steps below / C
               "teams_send",                        # a message to DHL NOC in the work PC's Teams (/api/ctms/teams)
               "form_fill")                         # the Haulier Rejection Form filled in by name (11/11)
 CTMS_ADMIN = ("update", "fields_setup", "shared_folder", "folder_read", "dts_add", "dts_date",
-              "state_fetch")                       # the engine's state zips from the Files list, into its folder
+              "state_fetch",                       # the engine's state zips from the Files list, into its folder
+              "engine", "switch", "preflight", "autostart")   # the engine's chores on the work PC, named (04/12)
 CTMS_STEP_ACTIONS = ("click", "drag", "key", "type", "wait", "paste",   # what one of a batch's steps can be
                      "anchor", "waitfor", "check", "snap", "settle",   # ... and the batch looking between them
                      "find")                                           # (find clicks only what it finds)

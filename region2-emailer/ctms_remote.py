@@ -59,6 +59,10 @@ An upload into CTMS, and the weight after it (CTMS's import reads no weight):
     python ctms_remote.py order-weight 12         the open order's item weight, typed (check the picture)
     python ctms_remote.py order-weight-save       item Save + Exit, then the order's Save; then order-close
     python ctms_remote.py update [--branch B] [--all]    the work PC pulls new code from GitHub
+    python ctms_remote.py engine [status|stop|start|restart]   the toolkit's engine on the work PC (04/12)
+    python ctms_remote.py switch NAME on|off [--text T]          one switch file there, e.g. look_only.on off
+    python ctms_remote.py preflight               engine_preflight.py on the work PC, its report printed
+    python ctms_remote.py autostart on|off        the engine starting at logon on the work PC
     python ctms_remote.py state-fetch             the work PC saves the engine's state zips (collect_state.py
                                                   backup --push) from the dashboard's Files into its toolkit
                                                   folder, for collect_state.py restore there
@@ -1145,6 +1149,15 @@ def main(argv=None):
     p.add_argument("--branch", default="main")
     p.add_argument("--all", action="store_true", help="the whole toolkit, not just the bridge's folder")
     sub.add_parser("state-fetch", help="the engine's state zips from the dashboard into the work PC's toolkit folder")
+    p = sub.add_parser("engine", help="the toolkit's engine on the work PC: status, stop, start or restart")
+    p.add_argument("what", nargs="?", default="status", choices=("status", "stop", "start", "restart"))
+    p = sub.add_parser("switch", help="one of the engine's switch files on the work PC, e.g. look_only.on off")
+    p.add_argument("name")
+    p.add_argument("state", choices=("on", "off"))
+    p.add_argument("--text", default="", help="what the switch file says, e.g. LIVE")
+    sub.add_parser("preflight", help="run engine_preflight.py on the work PC and print its report")
+    p = sub.add_parser("autostart", help="the engine starting at logon on the work PC")
+    p.add_argument("state", choices=("on", "off"))
     p = sub.add_parser("shared-folder", help="where the work PC files the upload CSVs - no FOLDER: where it does now")
     p.add_argument("folder", nargs="?", default="")
     p.add_argument("--off", action="store_true", help="stop filing (what is there stays)")
@@ -1331,6 +1344,18 @@ def run(a):
         return report(c, args, *ask("tab", **args))
     if c == "update":
         return cmd_update(a)
+    if c == "engine":
+        return report(c, {"option": a.what}, *ask("engine", wait_total=240, option=a.what))
+    if c == "switch":
+        args = {"option": a.name, "on": a.state == "on", "text": a.text}
+        return report(c, args, *ask("switch", wait_total=60, **args))
+    if c == "preflight":
+        result, payload = ask("preflight", wait_total=300)
+        rc = report(c, {}, result, None)
+        print((payload or {}).get("report") or "")
+        return rc
+    if c == "autostart":
+        return report(c, {"on": a.state == "on"}, *ask("autostart", wait_total=60, on=a.state == "on"))
     if c == "state-fetch":
         return report(c, {}, *ask("state_fetch", wait_total=600))
     if c == "shared-folder":
