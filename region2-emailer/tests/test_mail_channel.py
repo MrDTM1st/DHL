@@ -474,6 +474,9 @@ def test_claude_can_pin_and_track_refresh_and_sweep_but_queue_nothing_that_sends
     assert S._queue[-1]["action"] == "order_pin" and S._queue[-1]["order"] == "1234567" and S._queue[-1]["track"] is True
     for action in ("tracker_refresh", "booked_sweep"):
         assert call("/api/command", {"action": action}, key=AGENT)[0] == 200, action
+    for action in ("form", "dts"):                              # the ad hoc readers (04/12): files, no sends
+        assert call("/api/command", {"action": action, "order": "1787469"}, key=AGENT)[0] == 200, action
+        assert S._queue[-1]["action"] == action and S._queue[-1]["order"] == "1787469"
     n = len(S._queue)
     for action in ("order_send", "order_send_edited", "assist_send", "haulier_email", "waitlist_release", "run_chasers",
                    "set_toolkit", "preview", ""):

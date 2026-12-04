@@ -313,7 +313,11 @@ _TOOLKIT_ALWAYS = frozenset(("set_toolkit", "home_update"))
 # orders on there are pretty out of date": the map and the tracker kept up to date, nothing that sends. A site email
 # sent from the chat never passes the toolkit, so its order is pinned and tracked (order_pin.py reads WHEN it went out
 # of Sent Items); replies checked (phase2 check); booked jobs taken off (the map's "Check booked in").
-CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep"))
+CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep",
+                             # his 04/12 "look out for any ad hocs in my inbox and then get started": the
+                             # toolkit's own readers - a haulage request form (process_form.py, the order's
+                             # upload CSV + its map record) and a DTS (process_dts.py) - files only, no sends
+                             "form", "dts"))
 _TOOLKIT_GATED = frozenset(("/api/ctms/import", "/api/ctms/check", "/api/ctms/teams", "/api/ctms/todo/answer",
                             "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch",
                             "/api/ctms/rejection", "/api/ctms/rail", "/api/mail/command", "/api/mail/approve"))
