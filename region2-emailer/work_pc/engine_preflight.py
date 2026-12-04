@@ -340,6 +340,7 @@ STATE_GROUPS = [
             ("bounce_escalate.enabled", "switch: bounce escalations send by themselves"),
             ("nr_date.paused", "switch: the Network Rail date emails paused"),
             ("waitlist_release.paused", "switch: the wait-list release paused"),
+            ("daily_update.enabled", "switch: the Region 2 Updates reply drafted (off since his 04/12)"),
             ("_ctms_fast_reads.on", "switch: CTMS routes' faster reads"),
             ("_push_subs.json", "phones subscribed to the dashboard's notifications"),
             ("_vapid.json", "the dashboard notifications' signing key"),
