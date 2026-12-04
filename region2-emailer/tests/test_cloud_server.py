@@ -235,7 +235,9 @@ def test_his_x_on_a_to_do_item_goes_to_the_home_pc_but_never_one_in_a_run():
     fresh()
     S._queue.clear()
     try:
-        assert call("/api/ctms/todo/dismiss", {"id": "t1234abcd"}, key=AGENT)[0] == 401
+        # Claude's key too since 04/12 ("update the dashboard"): only off the list - and never one in a run either
+        assert call("/api/ctms/todo/dismiss", {"id": "t1234abcd"}, key=AGENT)[0] == 200
+        assert S._queue.pop()["item"] == "t1234abcd"
         assert call("/api/ctms/todo/dismiss", {"id": "not an id!"})[0] == 400 and not S._queue
         code, r = call("/api/ctms/todo/dismiss", {"id": "t1234abcd"})
         job = S._queue.pop()
@@ -243,6 +245,7 @@ def test_his_x_on_a_to_do_item_goes_to_the_home_pc_but_never_one_in_a_run():
         S._ctms["todo_run"] = {"id": 3, "ids": ["t1234abcd"], "state": "running", "until": time.time() + 600}
         code, r = call("/api/ctms/todo/dismiss", {"id": "t1234abcd"})
         assert code == 409 and "run" in r["error"] and not S._queue
+        assert call("/api/ctms/todo/dismiss", {"id": "t1234abcd"}, key=AGENT)[0] == 409 and not S._queue
         assert call("/api/ctms/todo/dismiss", {"id": "t9999abcd"})[0] == 200         # one not in the run
     finally:
         fresh()
