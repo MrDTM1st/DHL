@@ -48,6 +48,8 @@ MAX_MOVE = 50
 # Every email the inbox clean-up files, with its new EntryID, so a filing can be put back (the same log the home PC's
 # clean-up kept before 30/11; it moved here with the state)
 CLEANUP_LOG = os.path.join(HERE, "_inbox_cleanup_log.jsonl")
+# Every send through the channel, and on whose word (his 04/12: sent from the chat once he says "send it")
+SEND_LOG = os.path.join(HERE, "_mail_send_log.jsonl")
 
 FOLDER_IDS = {"inbox": 6, "sent": 5, "sent items": 5, "drafts": 16, "deleted": 3,
               "deleted items": 3, "outbox": 4, "junk": 23, "junk email": 23}
@@ -297,10 +299,19 @@ def _item(ns, store, entry_id):
         raise Fail("No message with that id in the DHL mailbox (moved or deleted?).")
 
 
+def _unsent_draft(it):
+    return getattr(it, "Class", 0) == 43 and not getattr(it, "Sent", True)
+
+
 def do_read(ns, store, args):
     it = _item(ns, store, args.get("id"))
     if not args.get("thread"):
-        return {"message": _full(it)}
+        msg = _full(it)
+        if _unsent_draft(it):
+            # a draft as it would go out, with the fingerprint a send from the chat must quote (his 04/12)
+            d = _describe(it)
+            msg.update(draft=True, to=d["to"], cc=d["cc"], bcc=d["bcc"], fingerprint=d["fingerprint"])
+        return {"message": msg}
     msgs = []
     try:
         conv = it.GetConversation()
@@ -387,13 +398,17 @@ def do_send_draft(ns, acct, store, args):
         raise Fail("That is not an unsent draft any more - nothing sent.")
     now = _describe(m)
     if not args.get("fingerprint") or now["fingerprint"] != args.get("fingerprint"):
-        raise Fail("The draft changed after you approved it - nothing sent. It is still in Drafts.")
+        raise Fail("The draft changed after he was shown it - nothing sent. It is still in Drafts.")
     _use_account(m, acct)
+    said = " ".join(str(args.get("said") or "").split())[:300]
     import send_guard
-    ok, why = send_guard.send(m, "approved send", draft_copy=False)
+    ok, why = send_guard.send(m, f'sent on his word in the chat: "{said}"' if said else "approved send",
+                              draft_copy=False)
     if not ok:
         raise Fail(f"{why}. Nothing sent - it is still in Drafts.")
     # nothing after Send() may touch the item (24/07): the verdict is the call returning
+    _log_move({"at": datetime.now().isoformat(timespec="seconds"), "by": "chat" if said else "dashboard",
+               "said": said, "to": now["to"], "cc": now["cc"], "subject": now["subject"]}, SEND_LOG)
     return {"said": f"sent to {now['to']}", "to": now["to"], "subject": now["subject"]}
 
 

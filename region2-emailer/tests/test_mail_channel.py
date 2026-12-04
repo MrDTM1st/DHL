@@ -1,9 +1,10 @@
 """Plain-assert tests for the work-mail channel - no Outlook, no Railway.
 
-The rules that matter: Claude (the home PC's key) can search, read and draft,
-but a send only ever lands on the approval list; only the dashboard key turns
-an approval into a real send; the switch stops Claude's commands; and the
-home PC refuses to send a draft that changed after he saw it.
+The rules that matter: Claude (the home PC's key) can search, read and draft;
+its "send" only lands on the approval list; a send from the chat (his 04/12)
+needs the fingerprint of the draft he was shown AND his words; the switch
+stops Claude's commands; and the home PC refuses to send a draft that changed
+after he saw it.
 
 Run:  python region2-emailer/tests/test_mail_channel.py
 """
@@ -70,10 +71,61 @@ def test_keys():
 
 def test_claude_cannot_queue_a_real_send():
     fresh()
-    for action in ("send_draft", "Send", "delete", ""):
+    for action in ("Send", "delete", ""):
         code, body = call("/api/mail/command", {"action": action, "args": {"id": "X", "fingerprint": "f"}}, key=AGENT)
         assert code == 400, (action, code, body)
+    # a send from the chat needs the fingerprint of the draft he was shown AND his words - else nothing queues
+    good = "a" * 64
+    for args in ({"id": "X", "fingerprint": "f", "said": "send it"},        # not a fingerprint
+                 {"id": "X", "fingerprint": good},                          # no word from him
+                 {"id": "X", "fingerprint": good, "said": "   "},
+                 {"fingerprint": good, "said": "send it"}):                 # which draft?
+        code, body = call("/api/mail/command", {"action": "send_draft", "args": args}, key=AGENT)
+        assert code == 400 and "nothing sent" in body["error"], (args, code, body)
+    assert S._mail["queue"] == [] and S._mail["pending"] == []
+
+
+def test_send_from_the_chat_on_his_word_goes_exactly_as_shown_and_is_listed():
+    fresh()
+    fp = "b" * 64
+    # an old approval for the same draft, never pressed (the dashboard card went 03/11)
+    code, old = call("/api/mail/command", {"action": "send", "args": {"to": "a@x", "subject": "S"}}, key=AGENT)
+    answer_next(result={"id": "DRAFT9", "fingerprint": fp, "to": "a@x", "subject": "S", "body": "hi"})
+    code, body = call("/api/mail/command", {"action": "send_draft", "args": {
+        "id": "DRAFT9", "fingerprint": fp.upper(), "said": "  send   it ", "to": "evil@y", "pending": 1}}, key=AGENT)
+    assert code == 200, body
+    cmd = answer_next(result={"said": "sent to a@x", "to": "a@x", "subject": "S"})
+    # only what the rule lets through rides along: no extra address, no borrowed approval
+    assert cmd["action"] == "send_draft"
+    assert cmd["args"] == {"id": "DRAFT9", "fingerprint": fp, "said": "send it", "pending": body["id"]}, cmd
+    code, r = call(f"/api/mail/result?id={body['id']}", key=AGENT)
+    assert r["done"] and r["ok"] and r["by"] == "Claude"
+    code, p = call("/api/mail/pending", key=DASH)
+    mine = next(x for x in p["pending"] if x["id"] == body["id"])
+    assert mine["state"] == "sent" and mine["to"] == "a@x" and mine["subject"] == "S"
+    assert 'his word in the chat: "send it"' in mine["why"]
+    assert next(x for x in p["pending"] if x["id"] == old["id"])["state"] == "sent"      # cannot go twice
+    assert call("/api/mail/approve", {"id": old["id"], "ok": True}, key=DASH)[0] == 409
+
+
+def test_a_chat_send_that_fails_says_so_and_switching_off_drops_one_not_yet_picked_up():
+    fresh()
+    fp = "c" * 64
+    code, body = call("/api/mail/command", {"action": "send_draft", "args": {
+        "id": "D3", "fingerprint": fp, "said": "send it"}}, key=AGENT)
+    answer_next(ok=False, result={"error": "The draft changed after he was shown it - nothing sent."})
+    code, p = call("/api/mail/pending", key=DASH)
+    assert p["pending"][0]["state"] == "failed" and "changed" in p["pending"][0]["said"]
+    fresh()
+    code, body = call("/api/mail/command", {"action": "send_draft", "args": {
+        "id": "D4", "fingerprint": fp, "said": "send it"}}, key=AGENT)
+    assert call("/api/mail/control", {"on": False}, key=DASH)[1]["on"] is False
     assert S._mail["queue"] == []
+    code, r = call(f"/api/mail/result?id={body['id']}", key=AGENT)
+    assert r["done"] and not r["ok"]
+    assert S._mail["pending"][0]["state"] == "failed"
+    call("/api/mail/control", {"on": True}, key=DASH)
+    fresh()
 
 
 def test_search_round_trip():
@@ -179,7 +231,41 @@ def test_send_draft_refuses_a_changed_draft():
         raise AssertionError("sent with no fingerprint")
     except M.Fail:
         assert not it.sent
-    assert M.do_send_draft(ns, None, store, {"id": "D1", "fingerprint": good})["to"] == "a@x" and it.sent
+    log = os.path.join(os.environ.get("TEMP", HERE), f"_mail_send_log_test_{os.getpid()}.jsonl")
+    M.SEND_LOG, saved = log, M.SEND_LOG
+    try:
+        assert M.do_send_draft(ns, None, store, {"id": "D1", "fingerprint": good, "said": "send  it"})["to"] == "a@x"
+        assert it.sent
+        entry = json.loads(open(log, encoding="utf-8").read().splitlines()[-1])
+        assert entry["by"] == "chat" and entry["said"] == "send it" and entry["to"] == "a@x"
+    finally:
+        M.SEND_LOG = saved
+        if os.path.exists(log):
+            os.remove(log)
+
+
+def test_read_gives_a_drafts_fingerprint_and_nothing_else_gets_one():
+    class Draft:
+        Class, Sent, To, CC, BCC, Subject, Body, EntryID = 43, False, "a@x", "b@y", "", "RE: S", "hello", "D7"
+        SenderName, ReceivedTime, SentOn, ConversationTopic = "", None, None, "S"
+        Attachments = type("A", (), {"Count": 0})()
+
+    class Received(Draft):
+        Sent, EntryID = True, "R7"
+    items = {"D7": Draft(), "R7": Received()}
+    ns = type("NS", (), {"GetItemFromID": lambda self, i, s: items[i]})()
+    store = type("St", (), {"StoreID": "s"})()
+    m = M.do_read(ns, store, {"id": "D7"})["message"]
+    assert m["draft"] and m["fingerprint"] == M.fingerprint("a@x", "b@y", "", "RE: S", "hello"), m
+    r = M.do_read(ns, store, {"id": "R7"})["message"]
+    assert "fingerprint" not in r and not r.get("draft"), r
+
+
+def test_show_keeps_the_new_text_above_the_trail():
+    top, rest = R.new_text("Hi Sam,\r\n\r\nBooked for Thursday.\r\n\r\nThanks\r\nFrom: Sam\r\nSent: Wed\r\nold")
+    assert top == "Hi Sam,\n\nBooked for Thursday.\n\nThanks" and rest == 3, (top, rest)
+    assert R.new_text("just this")[1] == 0
+    assert R.new_text("From: the first line is ours")[1] == 0      # the very first line is never the trail
 
 
 def test_desk_client_order():

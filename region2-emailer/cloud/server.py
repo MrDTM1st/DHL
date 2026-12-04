@@ -164,15 +164,24 @@ _ctms_cv = threading.Condition(_lock)
 # Who may do what:
 #   Claude (AGENT_KEY)     search / read / folders / draft, and "send" - which
 #                          only DRAFTS the message and puts it on the approval
-#                          list. It can never queue the real send itself.
+#                          list. And send_draft ON HIS WORD IN THE CHAT (his
+#                          04/12: "in this chat, you let me see what you are
+#                          about to send, and I say send it, then you send it"):
+#                          only with the fingerprint of the draft he was shown
+#                          and his words, so a draft changed since goes nowhere
+#                          (_mail_send_args); each one on the list and logged.
 #   the dashboard (DASH)   approve or refuse a send (only then is send_draft
 #                          queued, carrying the fingerprint of what was shown);
-#                          switch the whole channel off and on
+#                          switch the whole channel off and on - off also drops
+#                          a chat send not yet picked up
 #   the home PC (AGENT)    pulls the commands (/api/mail/next) and answers them
 # Everything is in memory: mail text passes through and is dropped (results
 # after _MAIL_KEEP seconds, the newest _MAIL_MAX_RESULTS only).
 MAIL_CLAUDE = ("search", "read", "folders", "draft", "send",
-               "move")                   # his inbox clean-up (04/12): out of the Inbox into a folder, or back; logged
+               "move",                   # his inbox clean-up (04/12): out of the Inbox into a folder, or back; logged
+               "send_draft")             # his 04/12: sent from the chat once he says so - see _mail_send_args
+_MAIL_FP = re.compile(r"[0-9a-f]{64}")   # mail_ops.fingerprint: sha256 of what he was shown
+_MAIL_SAID_MAX = 300
 _MAIL_TTL = 120              # an unclaimed command expires: the home PC is away
 _MAIL_KEEP = 600             # a result is held this long for its asker
 _MAIL_MAX_RESULTS = 30
@@ -222,6 +231,32 @@ def _mail_queue_locked(action, args, by):
     _mail["results"][cid] = {"done": False, "ts": time.time(), "action": action, "by": by}
     _mail_cv.notify_all()
     return cid
+
+
+def _mail_send_args(args):
+    """A send from the chat: the draft's id, the fingerprint of the draft he was shown, and his words - nothing
+    else rides along. -> (args, "") or (None, why)."""
+    eid = str(args.get("id") or "").strip()
+    fp = str(args.get("fingerprint") or "").strip().lower()
+    said = " ".join(str(args.get("said") or "").split())
+    if not eid:
+        return None, "send_draft needs the draft's id - nothing sent."
+    if not _MAIL_FP.fullmatch(fp):
+        return None, ("send_draft needs the fingerprint of the draft Delali was shown (outlook_remote.py show ID) "
+                      "- nothing sent.")
+    if not said:
+        return None, "send_draft needs his words from the chat (said) - nothing sent."
+    return {"id": eid, "fingerprint": fp, "said": said[:_MAIL_SAID_MAX]}, ""
+
+
+def _mail_send_on_word_locked(cid, args):
+    """A chat send goes on the list like an approved one, so status shows it went, and on whose word."""
+    args["pending"] = cid
+    _mail["results"][cid]["pending"] = cid
+    _mail["pending"].append({
+        "id": cid, "state": "sending", "said": "", "at": datetime.now().strftime("%d/%m %H:%M"), "ts": time.time(),
+        "entry_id": args["id"], "fingerprint": args["fingerprint"], "to": "", "cc": "", "bcc": "", "subject": "",
+        "body": "", "attachments": [], "reply_to": "", "why": f'his word in the chat: "{args["said"]}"'})
 
 
 def _mail_online():
@@ -3005,14 +3040,20 @@ class Handler(BaseHTTPRequestHandler):
             action = str(data.get("action", ""))
             args = data.get("args") if isinstance(data.get("args"), dict) else {}
             if action not in MAIL_CLAUDE:
-                # send_draft above all: only an approval queues that
                 return self._json(400, {"error": f"unknown mail action '{action}' - one of {', '.join(MAIL_CLAUDE)}"})
+            if action == "send_draft":
+                # his word in the chat: only the draft he was shown, only with what he said
+                args, why = _mail_send_args(args)
+                if why:
+                    return self._json(400, {"error": why})
             if length > 2_000_000:
                 return self._json(413, {"error": "too large"})
             with _lock:
                 if not _mail["on"]:
                     return self._json(409, {"error": "The mail channel is switched off on the dashboard."})
                 cid = _mail_queue_locked(action, args, "dashboard" if dash else "Claude")
+                if action == "send_draft":
+                    _mail_send_on_word_locked(cid, args)
                 online = _mail_online()
             return self._json(200, {"ok": True, "id": cid, "home_pc": online})
         if path == "/api/mail/result":
@@ -3048,11 +3089,20 @@ class Handler(BaseHTTPRequestHandler):
                     res["approval"] = pid
                     res["waiting_for"] = "Delali's OK on the dashboard"
                 if r["action"] == "send_draft":
-                    for p in _mail["pending"]:
-                        if p["id"] == r.get("pending"):
-                            p["state"] = "sent" if ok else "failed"
-                            p["said"] = res.get("said") or res.get("error") or ""
-                            p["ts"] = time.time()
+                    mine = next((p for p in _mail["pending"] if p["id"] == r.get("pending")), None)
+                    if mine is not None:
+                        mine["state"] = "sent" if ok else "failed"
+                        mine["said"] = res.get("said") or res.get("error") or ""
+                        mine["ts"] = time.time()
+                        for k in ("to", "subject"):
+                            if res.get(k) and not mine.get(k):
+                                mine[k] = str(res[k])
+                        if ok:
+                            # the same draft waiting for his dashboard OK has gone now - it cannot go twice
+                            for p in _mail["pending"]:
+                                if p is not mine and p.get("entry_id") == mine.get("entry_id") \
+                                        and p["state"] == "waiting":
+                                    p.update(state="sent", said="sent from the chat", ts=time.time())
                 _mail_cv.notify_all()
             return self._json(200, {"ok": True})
         if path == "/api/mail/approve":
@@ -3084,12 +3134,19 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 _mail["on"] = bool(data.get("on"))
                 if not _mail["on"]:
-                    # what Claude queued goes; an approved send already on its way stays
+                    # what Claude queued goes (a chat send too); a send he approved here, already on its way, stays
                     now = time.time()
-                    for c in [c for c in _mail["queue"] if c["action"] != "send_draft"]:
+
+                    def approved(c):
+                        return c["action"] == "send_draft" and c["by"] == "dashboard"
+                    for c in [c for c in _mail["queue"] if not approved(c)]:
                         _mail["results"][c["id"]] = {"done": True, "ok": False, "ts": now, "action": c["action"],
                                                      "by": c["by"], "result": {"error": "the mail channel was switched off"}}
-                    _mail["queue"] = [c for c in _mail["queue"] if c["action"] == "send_draft"]
+                        for p in _mail["pending"]:
+                            if c["action"] == "send_draft" and p["id"] == c["args"].get("pending"):
+                                p.update(state="failed", said="the mail channel was switched off - nothing sent",
+                                         ts=now)
+                    _mail["queue"] = [c for c in _mail["queue"] if approved(c)]
                     _mail_cv.notify_all()
             return self._json(200, {"ok": True, "on": _mail["on"]})
         return self._json(404, {"error": "not found"})

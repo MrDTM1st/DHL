@@ -13,6 +13,12 @@ The DHL work mailbox (Outlook on the home PC), from a Claude session.
     python outlook_remote.py send  (same options as draft) [--why "one line for Delali"] [--wait 120]
                                                 drafts it AND asks for Delali's OK on the dashboard;
                                                 it goes only when he presses Send there
+    python outlook_remote.py show ID [--full]             a draft as it will go out (to, cc, subject, attached,
+                                                the new text) and its fingerprint: show him this first
+    python outlook_remote.py send-draft ID --fingerprint FP --said "send it"
+                                                his 04/12: "you let me see what you are about to send, and I
+                                                say send it, then you send it" - sends that draft only if it
+                                                is still exactly what he was shown; --said is his words
     python outlook_remote.py pending                      the sends waiting for (or past) his OK
     python outlook_remote.py move ID [ID ...] --folder "Inbox/Regions/Region 2/Completed" [--kind K]
                                                 his inbox clean-up: emails filed out of the Inbox (up to 50),
@@ -27,6 +33,7 @@ home PC did not answer, 5 the channel is switched off, 1 anything else.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -139,6 +146,52 @@ def cmd_send(a):
     return 3
 
 
+_QUOTE_START = re.compile(r"^\s*(From:|-{2,}\s*Original Message|_{8,}\s*$|On .{4,120} wrote:\s*$)", re.I)
+
+
+def new_text(body):
+    """(what we wrote, how many lines of the earlier emails follow) - a reply carries the whole trail (his rule), and
+    the top is what he needs to see before he says send."""
+    lines = str(body or "").replace("\r\n", "\n").split("\n")
+    for i, line in enumerate(lines):
+        if i and _QUOTE_START.match(line):
+            return "\n".join(lines[:i]).rstrip(), len(lines) - i
+    return "\n".join(lines).rstrip(), 0
+
+
+def cmd_show(a):
+    m = ask("read", {"id": a.id}).get("message") or {}
+    if not m.get("draft") or not m.get("fingerprint"):
+        raise Stop("That is not an unsent draft - nothing to send. (Or the work PC's toolkit is older than 'show': "
+                   "update it.)", 2)
+    print(f"To:       {m.get('to', '')}")
+    for k in ("cc", "bcc"):
+        if m.get(k):
+            print(f"{k.title() + ':':9} {m[k]}")
+    print(f"Subject:  {m.get('subject', '')}")
+    if m.get("attachment_names"):
+        print("Attached: " + ", ".join(m["attachment_names"]))
+    top, rest = new_text(m.get("body"))
+    print("-" * 60)
+    print(m.get("body", "").rstrip() if a.full else top)
+    if rest and not a.full:
+        print(f"[... then the earlier emails in the thread, {rest} lines]")
+    if m.get("truncated"):
+        print("[the body is longer than the channel shows]")
+    print("-" * 60)
+    print(f"fingerprint {m['fingerprint']}")
+    return 0
+
+
+def cmd_send_draft(a):
+    said = " ".join((a.said or "").split())
+    if not said:
+        raise Stop('--said needs his words from the chat, e.g. --said "send it" - nothing sent.', 2)
+    r = ask("send_draft", {"id": a.id, "fingerprint": a.fingerprint or "", "said": said})
+    print(f"SENT to {r.get('to', '')}: {r.get('subject', '')}")
+    return 0
+
+
 def run(a):
     if a.cmd == "status":
         return cmd_status(a)
@@ -161,6 +214,10 @@ def run(a):
         return 0
     if a.cmd == "send":
         return cmd_send(a)
+    if a.cmd == "show":
+        return cmd_show(a)
+    if a.cmd == "send-draft":
+        return cmd_send_draft(a)
     if a.cmd == "move":
         out(ask("move", {"ids": a.ids, "folder": a.folder, "kind": a.kind or ""}))
         return 0
@@ -190,6 +247,13 @@ def main(argv=None):
     p = sub.add_parser("read")
     p.add_argument("id")
     p.add_argument("--thread", action="store_true")
+    p = sub.add_parser("show")
+    p.add_argument("id")
+    p.add_argument("--full", action="store_true", help="the whole body, the earlier emails too")
+    p = sub.add_parser("send-draft")
+    p.add_argument("id")
+    p.add_argument("--fingerprint", required=True, help="from show: the draft exactly as he was shown it")
+    p.add_argument("--said", required=True, help="his words in the chat, e.g. \"send it\"")
     p = sub.add_parser("move")
     p.add_argument("ids", nargs="+")
     p.add_argument("--folder", required=True)

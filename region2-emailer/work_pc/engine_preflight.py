@@ -295,6 +295,7 @@ STATE_GROUPS = [
             ("_inbox_watch.json", "emails waiting: what was rung about"),
             ("_inbox_watch.cfg.json", "emails waiting: the bell's settings"),
             ("_inbox_cleanup_log.jsonl", "every email the clean-up filed, for putting it back"),
+            ("_mail_send_log.jsonl", "every send through the mail channel, and on whose word"),
             ("_haulier_asks.json", "which hauliers were asked about which order"),
             ("_rejections.json", "the Haulier Rejection Form's state"),
             ("_bounce_escalations.json", "bounce escalations sent or waiting"),
