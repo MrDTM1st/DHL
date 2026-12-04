@@ -2373,9 +2373,17 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/ctms/teams":
             # the brief's Send in Teams for DHL NOC (his ask 01/11: "I want you to send it on Teams on the work PC"):
             # only to someone on the home PC's NOC list, the text he has just read. Look mum, no hands is switched on
-            # for this one message when it is off, and off again once it is answered
-            if not self._is_dash():
+            # for this one message when it is off, and off again once it is answered.
+            # Claude's key too (his 04/12: "send a batch message to NOC ... via Teams", "through the work PC"), on the
+            # chat's send rule: he has read the text in the chat and said send it, and his words go with it (said).
+            # His switch is never put on for Claude - it must be on already, or nothing is sent.
+            dash = self._is_dash()
+            if not (dash or self._agent_key_ok()):
                 return self._json(401, {"error": "auth"})
+            said = "" if dash else str(data.get("said") or "").strip()[:_MAIL_SAID_MAX]
+            if not dash and not said:
+                return self._json(400, {"error": "A Teams message from the chat goes only on his word - say what he "
+                                                 "said (said). Nothing sent."})
             email, text = str(data.get("email") or "").strip().lower(), str(data.get("text") or "").strip()
             with _lock:
                 _ctms_sweep_locked()
@@ -2392,20 +2400,28 @@ class Handler(BaseHTTPRequestHandler):
                                           "--allow-control on it to let it send."})
                 elif busy:
                     out = (409, {"error": "A Teams message is being sent already."})
+                elif not dash and not _ctms_armed():
+                    out = (409, {"error": "Look mum, no hands is off - he switches it on himself (the dashboard's "
+                                          "CTMS page). Nothing sent."})
                 else:
                     _ctms["next_id"] += 1
                     cid = _ctms["next_id"]
-                    if not _ctms_armed():
+                    if dash and not _ctms_armed():
                         _ctms["control_until"] = time.time() + 3 * 60
                         _ctms["armed_for"] = cid
                         _ctms_note_locked(f"Look mum, no hands mode switched on to send one Teams message to "
                                           f"{who.get('name') or email} - that only.")
+                    if not dash:
+                        _ctms_note_locked(f"Claude is sending one Teams message to {who.get('name') or email} on "
+                                          f'his word in the chat: "{said}"')
+                    by = "dashboard" if dash else "claude"
                     _ctms["queue"].append({"id": cid, "action": "teams_send", "email": who["email"],
                                            "name": str(who.get("name") or "")[:60], "text": text,
                                            "orders": [str(o)[:40] for o in (data.get("orders") or [])][:12],
                                            "haulier": str(data.get("haulier") or "")[:60],
-                                           "dry": bool(data.get("dry")), "by": "dashboard", "queued_at": time.time()})
-                    _ctms["asked"][cid] = "dashboard"
+                                           "dry": bool(data.get("dry")), "by": by, "said": said,
+                                           "queued_at": time.time()})
+                    _ctms["asked"][cid] = by
                     _ctms_cv.notify_all()
                     out = (200, {"ok": True, "id": cid, "online": _ctms_online()})
             return self._json(*out)

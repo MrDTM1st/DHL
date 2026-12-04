@@ -4140,7 +4140,8 @@ def test_send_in_teams_goes_only_to_the_noc_list_and_switches_acting_on_for_that
     S._panel = {"noc_teams": [{"name": "Sam", "email": "sam.example@example.com"}]}
     try:
         body = {"email": "sam.example@example.com", "text": "Hi Sam, would you be able to cover the job below?"}
-        assert call("/api/ctms/teams", body, key=AGENT)[0] == 401
+        assert call("/api/ctms/teams", body, key="not-a-key")[0] == 401
+        assert call("/api/ctms/teams", body, key=AGENT)[0] == 400             # Claude's key, without his words
         assert call("/api/ctms/teams", dict(body, email="someone@example.com"))[0] == 400     # not on the list
         assert call("/api/ctms/teams", dict(body, text=""))[0] == 400
         code, r = call("/api/ctms/teams", dict(body, email="SAM.Example@example.com"))
@@ -4154,6 +4155,44 @@ def test_send_in_teams_goes_only_to_the_noc_list_and_switches_acting_on_for_that
         assert not S._ctms_armed()                                                            # off again
         assert S._ctms_args("teams_send", {"email": "a@b.co", "name": "A", "text": "x" * 5000, "dry": 1})             == dict(S._ctms_args("teams_send", {"email": "a@b.co", "name": "A", "text": "x" * 5000, "dry": 1}),
                     email="a@b.co", name="A", text="x" * 4000, dry=True)
+    finally:
+        S._panel = keep
+        S._ctms["control_until"] = 0.0
+        S._ctms["armed_for"] = None
+        S._ctms["queue"] = []
+
+
+def test_claude_sends_a_noc_teams_message_only_on_his_words_and_never_switches_acting_on_for_it():
+    # his 04/12: "send a batch message to NOC ... via Teams" - "through the work PC": the chat's send rule, his words
+    # with it, and his own switch already on (never put on for Claude)
+    fresh()
+    keep = S._panel
+    S._panel = {"noc_teams": [{"name": "Sam", "email": "sam.example@example.com"}]}
+    try:
+        body = {"email": "sam.example@example.com", "text": "Hi Sam, would you be able to cover the jobs below?",
+                "orders": ["9100001", "9100002"], "haulier": "Our Fleet"}
+        code, r = call("/api/ctms/teams", body, key=AGENT)
+        assert code == 400 and "his word" in r["error"]
+        worded = dict(body, said="Send it")
+        code, r = call("/api/ctms/teams", worded, key=AGENT)
+        assert code == 409 and "switches it on himself" in r["error"]          # off: nothing, and left off
+        assert not S._ctms_armed() and not S._ctms["queue"]
+        assert call("/api/ctms/teams", dict(worded, email="someone@example.com"), key=AGENT)[0] == 400
+        S._ctms["control_until"] = until = time.time() + 600                    # he switched it on
+        code, r = call("/api/ctms/teams", worded, key=AGENT)
+        assert code == 200
+        q = S._ctms["queue"][-1]
+        assert q == dict(q, action="teams_send", email="sam.example@example.com", name="Sam", text=body["text"],
+                         orders=["9100001", "9100002"], by="claude", said="Send it", dry=False)
+        assert S._ctms["asked"][r["id"]] == "claude"
+        assert S._ctms["control_until"] == until and S._ctms["armed_for"] is None   # his switch as he left it
+        assert call("/api/ctms/teams", worded, key=AGENT)[0] == 409               # one at a time
+        assert call("/api/ctms/result", {"id": r["id"], "action": "teams_send", "ok": True,
+                                         "detail": "Sent to Sam Example on Teams."}, key=BRIDGE)[0] == 200
+        assert S._ctms_armed()                                                     # still his, still on
+        S._ctms["queue"] = []                                                      # (the bridge had taken it)
+        code, r = call("/api/ctms/teams", dict(worded, said="x" * 900), key=AGENT)
+        assert code == 200 and len(S._ctms["queue"][-1]["said"]) == 300
     finally:
         S._panel = keep
         S._ctms["control_until"] = 0.0

@@ -23,6 +23,9 @@ CTMS on the work PC, from the home PC - how Claude sees it and works it.
     python ctms_remote.py use ctms|tracker        which window the bridge works: CTMS's, or the DigiHaul
                                                   Job Tracker's page; every start is CTMS. Its tab not the
                                                   selected one: with Claude can act on, Edge brings it up
+    python ctms_remote.py teams --to Rich --file MSG.txt --said "Send it" [--orders A,B] [--dry]
+                                                  one message to DHL NOC in the work PC's Teams, on his word
+                                                  (needs his Look mum, no hands on - never switched on for it)
     python ctms_remote.py steps "click X,Y" "key tab" "type 977.50" "wait 1.5" ...
                                                   run on the work PC in one go, one picture at the end
                                                   (also double/right X,Y, drag X,Y X,Y, paste TEXT)
@@ -1164,6 +1167,13 @@ def main(argv=None):
     p.add_argument("--rail", action="store_true", help="the folder (or --off) is for the emailed rail plans")
     p.add_argument("--map", default="", help='with --rail: which folder inside it each plan goes in, '
                                              'e.g. "master=Haulage; BS=British Steel"')
+    p = sub.add_parser("teams", help="one message to DHL NOC in the work PC's Teams, on his word in the chat")
+    p.add_argument("--to", required=True, help="a first name or address on the dashboard's DHL NOC list")
+    p.add_argument("--file", required=True, help="the message exactly as he read it in the chat (UTF-8 text)")
+    p.add_argument("--said", required=True, help='his words in the chat, e.g. "Send it"')
+    p.add_argument("--orders", default="", help="the orders it asks about, comma-separated (noted as asked NOC)")
+    p.add_argument("--haulier", default="DHL NOC")
+    p.add_argument("--dry", action="store_true", help="everything but Send, then the box emptied again")
     a = ap.parse_args(argv)
     try:
         BASE, KEY = _desk()
@@ -1362,7 +1372,58 @@ def run(a):
         args = dict({"on": False} if a.off else {"folder": a.folder} if a.folder else {},
                     **({"kind": "rail"} if a.rail else {}), **({"text": a.map} if a.rail and a.map else {}))
         return report(c, args, *ask("shared_folder", wait_total=120, **args))
+    if c == "teams":
+        return cmd_teams(a)
     raise Stop(f"Unknown command {c}")
+
+
+NOC_DASHES = ("—", "–")       # em and en dash: never in a message to NOC (his rule, 02/10)
+
+
+def cmd_teams(a):
+    """One message to DHL NOC in the work PC's Teams, from the chat (his 04/12: "send a batch message to NOC ... via
+    Teams", "through the work PC"). The dashboard sends it only to someone on its NOC list, only with his words (--said),
+    and only while his Look mum, no hands is on - it is never switched on for this. Then waits for the work PC's answer."""
+    with open(a.file, encoding="utf-8") as f:
+        text = f.read().strip()
+    if not text:
+        raise Stop("The message file is empty - nothing sent.")
+    if any(d in text for d in NOC_DASHES):
+        raise Stop("The message has an em or en dash in it - none go to NOC (his rule). Nothing sent.")
+    code, st = http("GET", "/api/status")
+    people = ((st or {}).get("panel") or {}).get("noc_teams") or [] if code == 200 else []
+    want = a.to.strip().lower()
+    who = [p for p in people if want in (str(p.get("email") or "").strip().lower(), str(p.get("name") or "").strip().lower())]
+    if len(who) != 1:
+        names = ", ".join(str(p.get("name") or "?") for p in people) or "nobody"
+        raise Stop(f"'{a.to}' is not one person on the DHL NOC list (it has: {names}) - nothing sent.")
+    orders = [o.strip() for o in a.orders.split(",") if o.strip()]
+    code, r = http("POST", "/api/ctms/teams", {"email": who[0]["email"], "text": text, "said": a.said,
+                                               "orders": orders, "haulier": a.haulier, "dry": bool(a.dry)})
+    if code != 200:
+        raise Stop(r.get("error") or f"The dashboard answered HTTP {code}.", 5 if code == 409 else 1)
+    print(f"Queued for the work PC's Teams (#{r['id']}), to {who[0].get('name') or who[0]['email']}"
+          + (" - a DRY RUN: everything but Send" if a.dry else "")
+          + ("" if r.get("online") else " - the work PC bridge is offline right now"))
+    deadline = time.time() + 240
+    while time.time() < deadline:
+        left = max(1, min(20, int(deadline - time.time())))
+        code, w = http("GET", f"/api/ctms/result?id={r['id']}&wait={left}", timeout=45)
+        if code != 200:
+            raise Stop(w.get("error") or f"The dashboard answered HTTP {code}.")
+        if not w.get("done"):
+            continue
+        res, payload = w.get("result") or {}, w.get("payload") or {}
+        ok = bool(res.get("ok"))
+        print(("DRY RUN OK: " if ok and a.dry else "SENT: " if ok else "NOT SENT: ") + str(res.get("detail") or ""))
+        if payload.get("img"):
+            os.makedirs(OUT, exist_ok=True)
+            path = os.path.join(OUT, "teams_latest.png")
+            with open(path, "wb") as f:
+                f.write(base64.b64decode(payload["img"]))
+            print("Picture of Teams: " + path)
+        return 0 if ok else 3
+    raise Stop("No answer from the work PC in 4 minutes - look at Teams before sending it again.", 4)
 
 
 # ---- the order well, read as text (his "yes, build it", 02/11) -------------------------------
