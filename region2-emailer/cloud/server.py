@@ -309,6 +309,11 @@ def _rail_sending_locked():
 _TOOLKIT_OFF_SAID = ("The toolkit is switched off, so nothing is being started - turn it on with the Toolkit switch "
                      "on the Dashboard first.")
 _TOOLKIT_ALWAYS = frozenset(("set_toolkit", "home_update"))
+# What Claude's key (the home PC's, AGENT_KEY) may queue on the engine itself - his 04/12 "update the dashboard ... the
+# orders on there are pretty out of date": the map and the tracker kept up to date, nothing that sends. A site email
+# sent from the chat never passes the toolkit, so its order is pinned and tracked (order_pin.py reads WHEN it went out
+# of Sent Items); replies checked (phase2 check); booked jobs taken off (the map's "Check booked in").
+CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep"))
 _TOOLKIT_GATED = frozenset(("/api/ctms/import", "/api/ctms/check", "/api/ctms/teams", "/api/ctms/todo/answer",
                             "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch",
                             "/api/ctms/rejection", "/api/ctms/rail", "/api/mail/command", "/api/mail/approve"))
@@ -3271,7 +3276,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/mail/"):
             self._mail_post(data, length)
         elif self.path == "/api/command":
-            if not self._is_dash():
+            if not (self._is_dash() or (self._agent_key_ok() and data.get("action") in CLAUDE_COMMANDS)):
                 return self._json(401, {"error": "auth"})
             if data.get("action") not in _TOOLKIT_ALWAYS and _toolkit_off():
                 return self._json(409, {"error": _TOOLKIT_OFF_SAID, "need": "toolkit"})
@@ -3283,6 +3288,9 @@ class Handler(BaseHTTPRequestHandler):
                                # the Auto follow-ups switch's on/off - it was
                                # left out, so every click arrived as "off"
                                "on": data.get("on"),
+                               # the Orders panel's "Pin + track" - left out the same way, so every pin was map-only
+                               # and nothing chased it (found 04/12)
+                               "track": bool(data.get("track")),
                                # Rail plan: Build & send with no file = the plan last previewed
                                "source": "last" if data.get("source") == "last" else None,
                                "queued_at": time.time()})

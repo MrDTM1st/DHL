@@ -465,6 +465,37 @@ def test_claude_can_queue_a_move_and_still_nothing_off_the_list():
     fresh()
 
 
+# ---- his 04/12 "update the dashboard": Claude's key keeps the map and tracker up to date, and sends nothing ----
+def test_claude_can_pin_and_track_refresh_and_sweep_but_queue_nothing_that_sends():
+    with S._lock:
+        S._queue.clear()
+    code, body = call("/api/command", {"action": "order_pin", "order": "1234567", "track": True}, key=AGENT)
+    assert code == 200, body
+    assert S._queue[-1]["action"] == "order_pin" and S._queue[-1]["order"] == "1234567" and S._queue[-1]["track"] is True
+    for action in ("tracker_refresh", "booked_sweep"):
+        assert call("/api/command", {"action": action}, key=AGENT)[0] == 200, action
+    n = len(S._queue)
+    for action in ("order_send", "order_send_edited", "assist_send", "haulier_email", "waitlist_release", "run_chasers",
+                   "set_toolkit", "preview", ""):
+        assert call("/api/command", {"action": action, "order": "1234567"}, key=AGENT)[0] == 401, action
+    assert len(S._queue) == n                                   # nothing more queued
+    assert call("/api/command", {"action": "order_pin", "order": "1"}, key="nope")[0] == 401
+    with S._lock:
+        S._queue.clear()
+
+
+def test_the_dashboards_pin_and_track_keeps_its_track():
+    # it was dropped on the way to the engine, so "Pin + track" only ever pinned (found 04/12)
+    with S._lock:
+        S._queue.clear()
+    assert call("/api/command", {"action": "order_pin", "order": "7654321", "track": True}, key=DASH)[0] == 200
+    assert S._queue[-1]["track"] is True
+    assert call("/api/command", {"action": "order_pin", "order": "7654321"}, key=DASH)[0] == 200
+    assert S._queue[-1]["track"] is False
+    with S._lock:
+        S._queue.clear()
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0
