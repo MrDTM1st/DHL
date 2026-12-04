@@ -303,6 +303,53 @@ def _unsent_draft(it):
     return getattr(it, "Class", 0) == 43 and not getattr(it, "Sent", True)
 
 
+MAX_ATTACH = 2_000_000       # bytes: as base64 it still fits the channel's 3 MB answer
+
+
+def do_attachment(ns, store, args):
+    """An email's attachment for Claude to read - his 04/12 "build attachment reading": request forms, DTS PDFs and
+    pictures (a contact pasted as a screenshot) only ever sit in attachments. No name: the list. A name: its bytes as
+    base64 (up to MAX_ATTACH) with their sha256. Read only - nothing is changed in the mailbox."""
+    import base64
+    import tempfile
+    it = _item(ns, store, args.get("id"))
+    try:
+        atts = [it.Attachments.Item(i) for i in range(1, it.Attachments.Count + 1)]
+    except Exception:
+        atts = []
+    listed = []
+    for a in atts:
+        try:
+            listed.append({"name": str(a.FileName), "size": int(getattr(a, "Size", 0) or 0)})
+        except Exception:
+            pass
+    want = str(args.get("name") or "").strip()
+    if not want:
+        return {"attachments": listed}
+    match = ([a for a in atts if str(getattr(a, "FileName", "")) == want]
+             or [a for a in atts if str(getattr(a, "FileName", "")).lower() == want.lower()])
+    if not match:
+        raise Fail(f"No attachment called {want!r} - it has: {', '.join(x['name'] for x in listed) or 'none'}.")
+    a = match[0]
+    folder = tempfile.mkdtemp(prefix="mail_att_")
+    path = os.path.join(folder, "attachment.bin")
+    try:
+        a.SaveAsFile(path)
+        size = os.path.getsize(path)
+        if size > MAX_ATTACH:
+            raise Fail(f"{want} is {size:,} bytes - more than the {MAX_ATTACH:,} the channel carries.")
+        with open(path, "rb") as f:
+            data = f.read()
+    finally:
+        for gone in (lambda: os.remove(path), lambda: os.rmdir(folder)):
+            try:
+                gone()
+            except OSError:
+                pass
+    return {"name": str(a.FileName), "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "data": base64.b64encode(data).decode("ascii")}
+
+
 def do_read(ns, store, args):
     it = _item(ns, store, args.get("id"))
     if not args.get("thread"):
@@ -493,6 +540,8 @@ def run(cmd):
         return do_send_draft(ns, acct, store, args)
     if action == "move":
         return do_move(ns, store, args)
+    if action == "attachment":
+        return do_attachment(ns, store, args)
     raise Fail(f"Unknown mail action '{action}'.")
 
 

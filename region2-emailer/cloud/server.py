@@ -179,7 +179,8 @@ _ctms_cv = threading.Condition(_lock)
 # after _MAIL_KEEP seconds, the newest _MAIL_MAX_RESULTS only).
 MAIL_CLAUDE = ("search", "read", "folders", "draft", "send",
                "move",                   # his inbox clean-up (04/12): out of the Inbox into a folder, or back; logged
-               "send_draft")             # his 04/12: sent from the chat once he says so - see _mail_send_args
+               "send_draft",             # his 04/12: sent from the chat once he says so - see _mail_send_args
+               "attachment")             # his 04/12 "build attachment reading": an email's attachment, read only
 _MAIL_FP = re.compile(r"[0-9a-f]{64}")   # mail_ops.fingerprint: sha256 of what he was shown
 _MAIL_SAID_MAX = 300
 _MAIL_TTL = 120              # an unclaimed command expires: the home PC is away

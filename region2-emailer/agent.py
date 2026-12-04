@@ -31,6 +31,16 @@ CONFIG_DIR = os.path.join(HERE, "config")
 HANDOVER_PATH = os.path.join(HERE, "_handover.json")
 
 
+def pinned_count(out):
+    """How many order_pin.py says it pinned. Its last line grew a "tracked=" (PIN_RESULT pinned=1 tracked=0) and the
+    old int(line.split("=")[1]) choked on "1 tracked", so every pin was reported NOT pinned (found 04/12)."""
+    for line in reversed(str(out or "").splitlines()):
+        m = re.match(r"\s*PIN_RESULT pinned=(\d+)", line)
+        if m:
+            return int(m.group(1))
+    return 0
+
+
 def site_store():
     """Fresh store each call so we never race the upload subprocess's writes."""
     return site_matching.SiteStore(os.path.join(HERE, "_sites.json"))
@@ -1875,13 +1885,7 @@ def main():
                 report("running", f"Pinning {order}…")
                 args = ["order_pin.py", order, "pin"] + (["track"] if track else [])
                 out = run_live(args, lambda m: report("running", m))
-                n = 0
-                for line in out.splitlines():
-                    if line.startswith("PIN_RESULT pinned="):
-                        try:
-                            n = int(line.split("=")[1].strip())
-                        except Exception:
-                            n = 0
+                n = pinned_count(out)
                 push_panel()          # the pin rides on the panel, like the ad hocs
                 if n:
                     report("done", f"{order} pinned on the map"

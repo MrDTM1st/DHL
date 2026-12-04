@@ -475,8 +475,8 @@ def test_claude_can_pin_and_track_refresh_and_sweep_but_queue_nothing_that_sends
     for action in ("tracker_refresh", "booked_sweep"):
         assert call("/api/command", {"action": action}, key=AGENT)[0] == 200, action
     for action in ("form", "dts"):                              # the ad hoc readers (04/12): files, no sends
-        assert call("/api/command", {"action": action, "order": "1787469"}, key=AGENT)[0] == 200, action
-        assert S._queue[-1]["action"] == action and S._queue[-1]["order"] == "1787469"
+        assert call("/api/command", {"action": action, "order": "1234567"}, key=AGENT)[0] == 200, action
+        assert S._queue[-1]["action"] == action and S._queue[-1]["order"] == "1234567"
     n = len(S._queue)
     for action in ("order_send", "order_send_edited", "assist_send", "haulier_email", "waitlist_release", "run_chasers",
                    "set_toolkit", "preview", ""):
@@ -509,6 +509,89 @@ def test_claude_can_take_a_stale_ctms_todo_item_off_and_nothing_else_on_that_pag
     assert call("/api/ctms/todo/run", {"ids": ["t00c80851"]}, key=AGENT)[0] == 401     # a Run types into CTMS: his
     with S._lock:
         S._queue.clear()
+
+
+# ---- his 04/12 "build attachment reading" ----
+class _Att:
+    def __init__(self, name, data):
+        self.FileName, self._data, self.Size = name, data, len(data)
+
+    def SaveAsFile(self, path):
+        with open(path, "wb") as f:
+            f.write(self._data)
+
+
+class _Atts:
+    def __init__(self, items):
+        self._items = items
+        self.Count = len(items)
+
+    def Item(self, i):
+        return self._items[i - 1]
+
+
+def _mail_with(atts):
+    it = type("Mail", (), {"Attachments": _Atts(atts)})()
+    ns = type("NS", (), {"GetItemFromID": lambda self, i, s: it})()
+    return ns, type("St", (), {"StoreID": "s"})()
+
+
+def test_an_attachment_is_listed_then_fetched_whole_and_checked():
+    import base64
+    import hashlib
+    form = bytes([80, 75, 3, 4]) + b" an xlsx's bytes"
+    ns, store = _mail_with([_Att("image001.jpg", b"jpg"), _Att("9999999 Request Sheet.xlsx", form)])
+    listed = M.do_attachment(ns, store, {"id": "E1"})["attachments"]
+    assert listed == [{"name": "image001.jpg", "size": 3}, {"name": "9999999 Request Sheet.xlsx", "size": len(form)}]
+    got = M.do_attachment(ns, store, {"id": "E1", "name": "9999999 request sheet.XLSX"})     # case drift is fine
+    assert base64.b64decode(got["data"]) == form and got["sha256"] == hashlib.sha256(form).hexdigest()
+    try:
+        M.do_attachment(ns, store, {"id": "E1", "name": "nope.pdf"})
+        raise AssertionError("an attachment that isn't there came back")
+    except M.Fail as e:
+        assert "image001.jpg" in str(e)
+
+
+def test_an_attachment_too_big_for_the_channel_is_refused():
+    ns, store = _mail_with([_Att("big.pdf", b"x" * (M.MAX_ATTACH + 1))])
+    try:
+        M.do_attachment(ns, store, {"id": "E1", "name": "big.pdf"})
+        raise AssertionError("an attachment over the cap went")
+    except M.Fail as e:
+        assert "more than" in str(e)
+
+
+def test_claude_may_read_an_attachment_and_the_cli_saves_it_in_a_folder_of_its_own(tmp_path=None):
+    import base64
+    import hashlib
+    fresh()
+    assert call("/api/mail/command", {"action": "attachment", "args": {"id": "E1"}}, key=AGENT)[0] == 200
+    fresh()
+    data = b"%PDF-1.4 a DTS"
+    answer = {"name": 'DTS: NN1/2 "x".pdf', "size": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+              "data": base64.b64encode(data).decode()}
+    saved_ask = R.ask
+    R.ask = lambda action, args, patience=150: answer
+    try:
+        a = type("A", (), {"id": "E1", "name": 'DTS: NN1/2 "x".pdf', "out": ""})()
+        import io
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert R.cmd_attachment(a) == 0
+        path = buf.getvalue().strip()
+        assert os.path.basename(path) == "DTS_ NN1_2 _x_.pdf" and open(path, "rb").read() == data
+        assert os.path.basename(os.path.dirname(path)).startswith("mail_att_")     # its own new folder
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+        R.ask = lambda action, args, patience=150: dict(answer, sha256="0" * 64)
+        try:
+            R.cmd_attachment(a)
+            raise AssertionError("a damaged attachment was saved")
+        except R.Stop as e:
+            assert "damaged" in str(e)
+    finally:
+        R.ask = saved_ask
 
 
 if __name__ == "__main__":
