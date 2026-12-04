@@ -25,6 +25,7 @@ sys.path.insert(0, HERE)
 import build_drafts as bd      # noqa: E402
 import pins                    # noqa: E402
 import send_order as so        # noqa: E402
+import site_contacts           # noqa: E402
 import tracker                 # noqa: E402
 
 
@@ -94,6 +95,10 @@ def main():
     if len(emails) > 1:
         print(f"note: {order} resolves to {len(emails)} groups (different "
               f"recipients/sites) - pinning all of them.")
+    if do_pin:
+        # each order's site contact and number, the way the daily run keeps them: the dashboard's Call button and the
+        # phone update's contacts read them (his 04/12: "you left out the numbers for the site contacts")
+        site_contacts.remember(emails)
 
     # Did you actually email it? Sent Items is the only place that knows, and it
     # gives the real send time, so a tracked pin is chased from when YOU wrote
@@ -169,6 +174,8 @@ def main():
             "collections": e.get("collections") or [],
             "collection_site": e.get("collection_site", ""),
             "collection_pc": e.get("collection_pc", ""),
+            "site_contact": e.get("site_contact", ""),
+            "site_phone": e.get("site_phone", ""),
             "source": e.get("source", ""),
             "emailed_at": (sent or {}).get("when", ""),
             "booked": booked,

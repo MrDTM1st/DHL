@@ -55,6 +55,12 @@ class RememberAndEnrich(unittest.TestCase):
         self.assertEqual(out[2]["site_phone"], "07700 900999")
         self.assertNotIn("site_phone", out[3])
 
+    def test_a_map_pin_gets_its_sites_number_too(self):
+        # his 04/12: the orders pinned from the chat came without the site's number
+        sc.remember([{"orders": ["9000005"], "site_contact": "Sam Example", "site_phone": "07700 900555"}], self.book)
+        pin = sc.enrich({"records": [{"orders": ["9000005"], "kind": "pinned"}]}, self.book)["records"][0]
+        self.assertEqual((pin["site_phone"], pin["site_contact"]), ("07700 900555", "Sam Example"))
+
     def test_line_suffix_matches_base_order(self):
         sc.remember([{"orders": ["9000003"], "site_contact": "", "site_phone": "01632 960321"}], self.book)
         rec = sc.enrich({"records": [{"orders": ["9000003-1-1"]}]}, self.book)["records"][0]

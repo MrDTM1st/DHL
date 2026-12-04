@@ -219,6 +219,17 @@ export function detVal(k, v) {
 // number or a second contact. Before a reply, the contact on the order itself
 // (site_phone / site_contact, which the home PC adds from the extract). Ad hocs
 // carry the request form's contact in details.contact, the same as a reply.
+// The map's pins (order_pin.py) less the ones the tracker has too: a pinned AND tracked order would show twice, and
+// the pin's brief can't do what the tracker record's does - the Call number, the phone update, Book (his 04/12).
+// Collection records don't count: their orders are the supplier's ask, not the delivery.
+export function livePins(pins, records) {
+  const tracked = new Set();
+  (records || []).forEach((r) => {
+    if (r && r.kind !== 'collection') (r.orders || []).forEach((o) => tracked.add(String(o).trim()));
+  });
+  return (pins || []).filter((p) => !(p.orders || []).some((o) => tracked.has(String(o).trim())));
+}
+
 export function siteContactOf(r) {
   const c = (r && r.details && r.details.contact) || {};
   let calls = namedPhones([c.raw, c.phone].filter(Boolean).join(' / '));

@@ -101,6 +101,45 @@ def test_saving_lands_on_the_order_moves_its_date_and_replaces_the_open_ctms_upd
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+
+def test_a_pinned_order_takes_the_call_on_its_tracker_record_or_goes_on_the_tracker():
+    # his 04/12: the orders pinned from the chat (order_pin.py) had no phone update that worked - a pin's id is not
+    # on the tracker. Now: the tracked record that covers its orders, else one made from the pin; never a booked one.
+    import pins
+    tmp = tempfile.mkdtemp(prefix="phone-pin-")
+    keep = tracker.PATH, ctms_todo.STORE, pins.PATH, tracker.DROPS
+    tracker.PATH, ctms_todo.STORE = os.path.join(tmp, "tracker.json"), os.path.join(tmp, "todo.json")
+    pins.PATH, tracker.DROPS = os.path.join(tmp, "pins.json"), os.path.join(tmp, "drops.json")
+    try:
+        base = {"kind": "pinned", "to": "sam@example.net", "name": "Sam", "site": "Yard", "postcode": "AB1 2CD",
+                "materials": "18x sleepers", "collections": [{"site": "Depot", "pc": "EF3 4GH"}],
+                "collection_site": "Depot", "collection_pc": "EF3 4GH", "site_contact": "Sam Example",
+                "site_phone": "07700 900123", "emailed_at": "04/12/2026 10:27", "booked": False}
+        tracked = dict(base, id="pin|9100701|13/11/2026", orders=["9100701"], delivery_date="13/11/2026", tracked=True)
+        loose = dict(base, id="pin|9100702|13/11/2026", orders=["9100702"], delivery_date="13/11/2026", tracked=False)
+        booked = dict(base, id="pin|9100703|13/11/2026", orders=["9100703"], delivery_date="13/11/2026", booked=True)
+        pins.save([tracked, loose, booked])
+        tracker.save({"records": [{"id": "9100701|13/11/2026", "orders": ["9100701"], "kind": "delivery",
+                                   "status": "sent", "delivery_date": "13/11/2026", "details": {}}]})
+        out = P.apply("pin|9100701|13/11/2026", FORM, now="2026-12-04 15:00")
+        assert out["ok"], out
+        recs = tracker.load()["records"]
+        assert len(recs) == 1 and recs[0]["phoned_at"] == "2026-12-04 15:00"          # its own record, not a second
+        out = P.apply("pin|9100702|13/11/2026", FORM, now="2026-12-04 15:05")
+        assert out["ok"], out
+        made = next(r for r in tracker.load()["records"] if r["orders"] == ["9100702"])
+        assert made["kind"] == "delivery" and made["source"] == "by hand" and made["phoned_at"] == "2026-12-04 15:05"
+        assert made["emailed_at"] == "2026-12-04 10:27" and made["site_phone"] == "07700 900123"
+        assert made["site_contact"] == "Sam Example" and made["sendoff_ready"] and made["delivery_date"] == "13/11/2026"
+        whats = [i["what"] for i in ctms_todo.load()["items"] if not i.get("done_at")]
+        assert len(whats) == 2 and all(w.startswith("Updated over the phone") for w in whats), whats
+        assert P.apply("pin|9100703|13/11/2026", FORM)["ok"] is False                   # booked in: never tracked again
+        assert P.apply("pin|9199999|13/11/2026", FORM)["ok"] is False                   # no such pin
+        assert len(tracker.load()["records"]) == 2
+    finally:
+        tracker.PATH, ctms_todo.STORE, pins.PATH, tracker.DROPS = keep
+        shutil.rmtree(tmp, ignore_errors=True)
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

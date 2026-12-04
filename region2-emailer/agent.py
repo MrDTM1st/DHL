@@ -622,12 +622,19 @@ def _synergy_sites():
 
 def _pins():
     """Orders emailed BY HAND and pinned on the map (order_pin.py). The tool
-    never saw the email, so they are in neither the tracker nor the ad hocs."""
+    never saw the email, so they are in neither the tracker nor the ad hocs.
+    Each with its site's number where the extract gave one (his 04/12)."""
     try:
         import pins
-        return pins.load()
+        got = pins.load()
     except Exception:
         return []
+    try:
+        import site_contacts
+        site_contacts.enrich({"records": got})
+    except Exception:
+        pass
+    return got
 
 
 def _noc_teams():

@@ -129,13 +129,59 @@ def run_answers(form, rec, start):
     return got, problems
 
 
+PIN = "pin|"          # a map pin's id (pins.make_id): an order emailed by hand, put on the map by order_pin.py
+
+
+def _tracker_time(text, fallback):
+    """A pin's emailed_at (Sent Items' dd/mm/yyyy HH:MM) in the tracker's own form, else the fallback."""
+    for fmt in ("%d/%m/%Y %H:%M", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(str(text or "").strip()[:16], fmt).strftime("%Y-%m-%d %H:%M")
+        except ValueError:
+            pass
+    return fallback
+
+
+def _record_for(d, record_id, stamp):
+    """The tracker record a call's answers go on. A pin has none of its own (his 04/12: the orders pinned from the chat
+    had no "Updated over the phone" that worked): the tracker record already covering its orders, else one made from the
+    pin now - the call is the site's answer, so the order is tracked, and ready to book, from here. Never one booked."""
+    import tracker
+    rec = next((r for r in d["records"] if r.get("id") == record_id), None)
+    if rec is not None or not str(record_id).startswith(PIN):
+        return rec
+    import pins
+    pin = next((p for p in pins.load() if p.get("id") == record_id), None)
+    want = {str(o).strip() for o in (pin or {}).get("orders") or []}
+    if not want or pin.get("booked") or want & tracker.booked_drops():
+        return None
+    rec = next((r for r in d["records"] if r.get("kind", "delivery") == "delivery"
+                and want & {str(o).strip() for o in r.get("orders") or []}), None)
+    if rec is not None:
+        return rec
+    when = _tracker_time(pin.get("emailed_at"), stamp)
+    rec = {"id": tracker._key(list(pin["orders"]), pin.get("delivery_date")), "orders": list(pin["orders"]),
+           "to": pin.get("to", ""), "name": pin.get("name", ""), "product_codes": pin.get("product_codes") or [],
+           "materials": pin.get("materials", ""), "site": pin.get("site", ""), "postcode": pin.get("postcode", ""),
+           "worksite": pin.get("worksite", ""), "collection_site": pin.get("collection_site", ""),
+           "collection_pc": pin.get("collection_pc", ""), "collections": pin.get("collections") or [],
+           "delivery_date": pin.get("delivery_date", ""), "source": "by hand", "kind": "delivery",
+           "orig_entryid": None, "po": {}, "emailed_at": when, "last_emailed_at": when, "status": "sent",
+           "chases": 0, "reply_at": None, "sendoff_ready": False}
+    for k in ("site_contact", "site_phone"):
+        if pin.get(k):
+            rec[k] = pin[k]
+    d["records"].append(rec)
+    return rec
+
+
 def apply(record_id, form, now=None):
     """The call's answers onto the order and the CTMS to-do -> {"ok", "said"}. The caller holds the tracker's lock."""
     import ctms_run_plan
     import ctms_todo
     import tracker
     d = tracker.load()
-    rec = next((r for r in d["records"] if r.get("id") == record_id), None)
+    rec = _record_for(d, record_id, now or tracker._now())
     if rec is None or rec.get("kind", "delivery") != "delivery":
         return {"ok": False, "said": "That order is no longer on the tracker - nothing saved."}
     rails = ctms_run_plan.is_rails(rec)

@@ -15,7 +15,7 @@ import { emailSummary } from './lib/emails.js';
 import { ToolkitStrip } from './components/Toolkit.jsx';
 import AssistFocus from './components/AssistFocus.jsx';
 import { useStatus, useTracker } from './hooks.js';
-import { isUrgent, within3, ordLabel, dueText, stamp, answerText, emailedBack } from './lib/orders.js';
+import { isUrgent, within3, ordLabel, dueText, stamp, answerText, emailedBack, livePins } from './lib/orders.js';
 import * as api from './api.js';
 
 function ago(ms) {
@@ -93,7 +93,7 @@ export default function App() {
   // orders emailed BY HAND and pinned with the map search. The toolkit never
   // saw those emails, so they are in neither the tracker nor the ad hocs - and
   // the map was blankest on exactly the days with the most manual work.
-  const pins = panel.pins || [];
+  const pins = livePins(panel.pins || [], records);   // a tracked order shows once, as its tracker record
   const mapRecords = records.concat(adhocs).concat(pins);
   const agentOnline = !!(status && status.agent_online);
   const ttlText = status && status.queue_ttl

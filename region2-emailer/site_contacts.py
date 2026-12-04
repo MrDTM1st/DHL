@@ -130,13 +130,14 @@ def fill_reply(rec, item=None, path=None):
 
 def enrich(tracker_data, path=None):
     """Add site_phone / site_contact to the delivery records that have none, from the remembered extract
-    contacts. Collection records are left alone - their orders' numbers belong to the delivery site, not the
-    supplier being asked to load. Returns the same dict."""
+    contacts - and to the map's pins (order_pin.py, his 04/12: they came without the site's number). Collection
+    records are left alone - their orders' numbers belong to the delivery site, not the supplier being asked to load.
+    Returns the same dict."""
     book = _load(path or BOOK)
     if not book or not isinstance(tracker_data, dict):
         return tracker_data
     for r in tracker_data.get("records") or []:
-        if not isinstance(r, dict) or r.get("kind", "delivery") != "delivery" or r.get("site_phone"):
+        if not isinstance(r, dict) or r.get("kind", "delivery") not in ("delivery", "pinned") or r.get("site_phone"):
             continue
         for o in r.get("orders") or []:
             c = book.get(str(o).split("-")[0].strip())
