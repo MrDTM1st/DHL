@@ -177,6 +177,12 @@ function MediaSetsCard({ onUpload, busy }) {
 // His ask (01/11): "tell me the things that I will be doing throughout the week ... DHL road ... stone blowers or
 // media sets, or whether I'm doing a rail plan ... I know I forget pretty often". Region 2 and Serviceable Materials
 // are every day, so they are never listed. The days from today on, this week's sheet then next week's.
+// His 05/12: where he works each day and his hours, off the same sheet's Shift Patterns tab - white = home, red =
+// holiday, blue = office; he finishes 8 1/2 hours after he starts (9 -> 17:30, 8 -> 16:30).
+const WHERE = { office: 'Office', home: 'Home', holiday: 'Holiday' };
+const shiftLine = (s) => [WHERE[s.where] || '', s.start ? s.start + (s.end ? '\u2013' + s.end : '') : '', s.note || '']
+  .filter(Boolean).join(' \u00b7 ');
+
 const sheetDay = (s) => {
   const [d, m, y] = String(s || '').split('/').map(Number);
   return y ? new Date(y, m - 1, d) : null;
@@ -202,11 +208,12 @@ function MyWeek({ week }) {
           {days.map((d) => (
             <div key={d.date} className={'myweek-day' + (d.at.getTime() === today.getTime() ? ' today' : '')}>
               <div className="myweek-date">{d.day.slice(0, 3)} {d.date.slice(0, 5)}{d.at.getTime() === today.getTime() ? ' · today' : ''}</div>
+              {d.shift && <div className={'myweek-shift ' + (d.shift.where || 'other')}>{shiftLine(d.shift)}</div>}
               {d.duties.length ? d.duties.map((x, i) => (
                 <div key={i} className="myweek-duty" title={x.section || ''}>
                   {x.what}{x.note ? ` ${x.note}` : ''}{x.with && x.with.length ? ` (with ${x.with.join(', ')})` : ''}
                 </div>
-              )) : <div className="myweek-duty none">Nothing extra</div>}
+              )) : <div className="myweek-duty none">{d.wk.shifts_only ? 'Duties when the sheet is out' : 'Nothing extra'}</div>}
             </div>
           ))}
         </div>

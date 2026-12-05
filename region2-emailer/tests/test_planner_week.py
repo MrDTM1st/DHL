@@ -9,7 +9,7 @@ import os
 import shutil
 import sys
 import tempfile
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -51,6 +51,85 @@ def _book(path, rows=ROWS):
         ws.append(r)
     wb.create_sheet("Shift Patterns").append(["Delali", "Region 2"])        # other tabs are never read
     wb.save(path)
+
+
+def _shifts(path, rows=ROWS, who="Sam"):
+    """A sheet with a Shift Patterns tab like the team's (05/12): a legend, his row with times and fills."""
+    import openpyxl
+    from openpyxl.styles import PatternFill
+    from openpyxl.styles.colors import Color
+    from openpyxl.styles.fills import GradientFill, Stop
+    blue = PatternFill("solid", fgColor=Color(theme=3, tint=0.4))
+    red = PatternFill("solid", fgColor="FFFF0000")
+    green = PatternFill("solid", fgColor="FF92D050")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Main"
+    for r in rows:
+        ws.append(r)
+    for title, cells in (("Shift Patterns", [time(8, 0), "H", "H", time(8, 0), time(9, 0)]),
+                         ("Shift Patterns wk2", [time(9, 0), "09:00 / HD", "BH", time(6, 30), "07:30 - 12:30"])):
+        sp = wb.create_sheet(title)
+        sp.append(["2nd November"])
+        sp.append(["Planner"] + DAYS + [None, "Shifts", "09:00-17:30"])
+        sp.append(["Kim", time(9, 0), time(9, 0), time(9, 0), time(9, 0), time(9, 0)])
+        sp.append([who] + cells)
+        sp["H6"], sp["H7"] = "Office", "Early"
+        sp["I6"].fill, sp["I7"].fill = blue, green
+    ws1, ws2 = wb["Shift Patterns"], wb["Shift Patterns wk2"]
+    ws1["B4"].fill, ws1["C4"].fill, ws1["D4"].fill = blue, red, red
+    ws2["C4"].fill = GradientFill(stop=[Stop("FFFF0000", 0), Stop("FFFFFFFF", 1)])
+    ws2["D4"].fill, ws2["E4"].fill = red, green
+    wb.save(path)
+
+
+def test_where_he_works_and_his_hours_come_off_the_shift_patterns_tab():
+    # his 05/12: white = home, red = holiday, blue = office; 9 -> 17:30, 8 -> 16:30
+    tmp = tempfile.mkdtemp(prefix="planner-test-")
+    try:
+        path = os.path.join(tmp, "Transport Planners wc 02.11.26 v1.xlsx")
+        _shifts(path)
+        got = W.shift_weeks(path, date(2026, 11, 2), me="Sam")
+        assert sorted(got) == ["02/11/2026", "09/11/2026"]
+        wk1 = got["02/11/2026"]
+        assert wk1["monday"] == {"where": "office", "start": "08:00", "end": "16:30", "note": ""}
+        assert wk1["tuesday"] == wk1["wednesday"] == {"where": "holiday", "start": "", "end": "", "note": ""}
+        assert wk1["thursday"] == {"where": "home", "start": "08:00", "end": "16:30", "note": ""}
+        assert wk1["friday"] == {"where": "home", "start": "09:00", "end": "17:30", "note": ""}
+        wk2 = got["09/11/2026"]
+        assert wk2["tuesday"] == {"where": "home", "start": "09:00", "end": "", "note": "half day"}   # red + white
+        assert wk2["wednesday"] == {"where": "holiday", "start": "", "end": "", "note": "Bank holiday"}
+        assert wk2["thursday"] == {"where": "", "start": "06:30", "end": "15:00", "note": "early shift"}
+        assert wk2["friday"]["start"] == "07:30" and wk2["friday"]["end"] == "12:30"            # its own end
+        wk = W.read(path, me="Sam")
+        assert wk["days"][0]["shift"]["where"] == "office" and "09/11/2026" in wk["later"]
+        assert "[Office 08:00-16:30]" in W.say(wk) and "[Holiday]" in W.say(wk)
+        assert W.shift_weeks(path, date(2026, 11, 2), me="Nobody") == {}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_next_weeks_shifts_show_before_its_sheet_is_out():
+    inbox = _Folder("Inbox", [_Mail(1, ["Transport Planners wc 02.11.26 v1.xlsx"])])
+    tmp = tempfile.mkdtemp(prefix="planner-test-")
+    keep = sys.modules.get("build_drafts"), W.HERE, W.PATH, _Att.SaveAsFile
+    _stub_build_drafts(inbox)
+    _Att.SaveAsFile = lambda self, path: _shifts(path, who=W.ME)
+    W.HERE, W.PATH = tmp, os.path.join(tmp, "_planner_week.json")
+    try:
+        out = W.refresh(None, today=date(2026, 11, 3))
+        assert [(w["wc"], w.get("shifts_only", False)) for w in out["weeks"]] == [("02/11/2026", False),
+                                                                                 ("09/11/2026", True)]
+        nxt = out["weeks"][1]["days"]
+        assert nxt[0]["date"] == "09/11/2026" and nxt[0]["duties"] == [] and nxt[0]["shift"]["start"] == "09:00"
+        assert "later" not in out["weeks"][0]
+    finally:
+        if keep[0] is None:
+            sys.modules.pop("build_drafts", None)
+        else:
+            sys.modules["build_drafts"] = keep[0]
+        W.HERE, W.PATH, _Att.SaveAsFile = keep[1], keep[2], keep[3]
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_the_week_and_version_come_from_the_file_name():

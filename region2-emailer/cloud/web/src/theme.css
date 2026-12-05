@@ -163,6 +163,9 @@ input[type=file]{ padding:7px 10px; font-size:12px; }
 .myweek-duty{ font-size:12.5px; font-weight:600; line-height:1.35; overflow-wrap:anywhere; }
 .myweek-duty + .myweek-duty{ margin-top:4px; }
 .myweek-duty.none{ color:var(--faint); font-weight:500; }
+.myweek-shift{ display:inline-block; font-size:11.5px; font-weight:700; line-height:1.3; padding:2px 7px; border-radius:6px; margin-bottom:6px; background:var(--neutral-t); color:var(--ink2); }
+.myweek-shift.office{ background:var(--blue-t); color:var(--blue-ink); }
+.myweek-shift.holiday{ background:var(--red-t); color:var(--red-ink); }
 .metrics{ display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:22px; }
 .metric{ background:var(--card); border:1px solid var(--line); border-radius:var(--radius); padding:15px 16px; box-shadow:var(--sh-sm); position:relative; overflow:hidden; }
 .metric .n{ font-size:30px; font-weight:800; letter-spacing:-.03em; line-height:1; }
