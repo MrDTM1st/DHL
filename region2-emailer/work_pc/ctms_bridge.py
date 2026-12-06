@@ -1961,7 +1961,8 @@ class Bridge:
             return done(False, friendly(e))
 
     def engine_job(self, action, cmd, done):
-        """The engine's chores as named jobs (engine_admin.py): status / stop / start / restart, one switch file, the
+        """The engine's chores as named jobs (engine_admin.py): status / stop / start / restart / log (its own notes
+        read back, 06/12), one switch file, the
         preflight's report, the line in his Startup folder. Nothing else - never a command of the caller's choosing."""
         try:
             if action == "engine":
@@ -1978,7 +1979,10 @@ class Bridge:
                 if what == "start":
                     ok, said, payload = engine_admin.start()
                     return done(ok, said, payload)
-                return done(False, f"engine '{what[:20]}'? It does status, stop, start or restart.")
+                if what == "log":                   # read only: timer runs, the gate's timings, one job's own log
+                    ok, said, payload = engine_admin.log(cmd.get("text") or "", cmd.get("amount") or 40)
+                    return done(ok, said, payload)
+                return done(False, f"engine '{what[:20]}'? It does status, stop, start, restart or log.")
             if action == "switch":
                 said = engine_admin.set_switch(cmd.get("option"), bool(cmd.get("on")), cmd.get("text") or "")
                 return done(True, said, {"kind": "switch", "switches": engine_admin.switches()})

@@ -1079,6 +1079,10 @@ BG_TIMERS = os.path.join(HERE, "_agent_timers.json")
 BG_RETRY = 120          # the gate said busy / Outlook hung: try again this soon
 BG_FAIL_RETRY = 600     # a SENDING job died or was killed: report it, retry this soon
 BG_GATE_WAIT = 30       # seconds a job queues for the slot before giving way
+# A due job passed over this long goes next, the longest waiting first: the list's order alone let the 3-5 minute
+# jobs at its top keep Outlook's one slot busy, and the hourly ones at its foot could wait for ever (06/12: My
+# week's hourly read had not run on the work PC since Fri 04/12 18:11)
+BG_STARVED = 900
 GATE_SKIPPED = 75       # outlook_gate / phase2 "did not run" exit code
 PHASE2_DUE = os.path.join(HERE, "_phase2_due")   # monitor_tick: new mail, check replies
 PUSH_DUE = os.path.join(HERE, "_push_due")       # monitor_tick: an ad hoc went on the map - push its CSV and pin now
@@ -1232,11 +1236,20 @@ class BackgroundJobs:
             return
         if toolkit_switch.is_off():                     # the dashboard's Toolkit switch: nothing new on Outlook
             return
-        for key, args, every, timeout, enabled in self.jobs:
-            if not self._due(key, every, now) or not enabled():
-                continue
+        job = self._pick(now)
+        if job:
+            key, args, _every, timeout = job
             self._launch(key, args, timeout, now)
-            return
+
+    def _pick(self, now):
+        """The job to start now (key, args, every, timeout), or None: the first due one in priority order - unless a
+        due one has been passed over BG_STARVED or more past its time, when the one waiting longest goes first."""
+        due = [(key, args, every, timeout) for key, args, every, timeout, enabled in self.jobs
+               if self._due(key, every, now) and enabled()]
+        late = [j for j in due if now - (self.last[j[0]] + j[2]) >= BG_STARVED]
+        if late:
+            return min(late, key=lambda j: self.last[j[0]] + j[2])
+        return due[0] if due else None
 
     def _launch(self, key, args, timeout, now):
         log = self.logs[key]

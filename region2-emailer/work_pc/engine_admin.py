@@ -7,14 +7,18 @@ fixed thing, its answer says what it did, and the bridge's log keeps it.
     switch NAME on | off [text]                one of the switch files in the toolkit folder (SWITCHES, nothing else)
     preflight                                  engine_preflight.py, and its report back
     autostart on | off                         the engine's line in his Startup folder (it starts when he logs on)
+    engine log [job] [lines]                   the engine's own notes read back: when each timer job last ran, the
+                                               Outlook gate's timings and rest, one job's own log (06/12)
 
 Standard library only, like the rest of the bridge: the processes are read from WMI through PowerShell.
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENGINE = os.path.dirname(HERE)                       # the toolkit folder (region2-emailer)
@@ -193,3 +197,140 @@ def autostart(on, folder=None, engine=None):
         os.remove(path)
         return "The engine no longer starts at logon."
     return "The engine wasn't set to start at logon."
+
+
+# ---- the engine's own notes, read back ----------------------------------------------------------------------------
+# His 06/12 "Yes, build it": My week's hourly read hadn't run on this PC since Fri 04/12 18:11, and nothing on the
+# dashboard said why. These files only, and only read: when each timer job last ran, the Outlook gate's timings and its
+# rest, and one timer job's own log by its name - never a path of the caller's choosing.
+TIMERS, GATE_LOG, GATE_REST = "_agent_timers.json", "_gate_jobs.log", "_gate_rest.json"
+JOB_NAME = re.compile(r"[a-z0-9_]{1,40}")
+# outlook_gate._jobs_log: "05/12 22:40:01 book_run.py retry: 6s, exit 0" / "...: KILLED after 900s (its limit)"
+GATE_LINE = re.compile(r"(\d\d)/(\d\d) (\d\d):(\d\d):(\d\d) (.+?): (?:(\d+)s, exit (-?\d+)|(KILLED|STOPPED) after (\d+)s)")
+BREATHER = 30                       # outlook_gate.BREATHER: the quiet seconds before each background Outlook job
+LOG_LINES = 200                     # the most lines of one log sent back
+HOUR = 3600
+
+
+def _tail_lines(path, n, chunk=64 * 1024):
+    """The last n non-blank lines of a text file, read from its end ([] when it isn't there)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - chunk))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+    if size > chunk:
+        lines = lines[1:]                # the first is cut part-way
+    return [ln[:300] for ln in lines if ln.strip()][-n:]
+
+
+def _ago(seconds):
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds}s"
+    m = seconds // 60
+    return f"{m // 60}h {m % 60:02d}m" if m >= 60 else f"{m}m"
+
+
+def _when(ts):
+    return datetime.fromtimestamp(ts).strftime("%d/%m %H:%M")
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _gate_hour(lines, now):
+    """The gate's lines that ended in the last hour -> ({job: [runs, seconds, longest]}, [stops], seconds held)."""
+    jobs, stops, held = {}, [], 0
+    year = datetime.fromtimestamp(now).year
+    for ln in lines:
+        m = GATE_LINE.match(ln)
+        if not m:
+            continue
+        dd, mm, hh, mi, ss = (int(x) for x in m.groups()[:5])
+        try:
+            t = datetime(year, mm, dd, hh, mi, ss).timestamp()     # the log has no year: a December line read in
+        except ValueError:                                         # January lands ahead of now and is left out
+            continue
+        if not 0 <= now - t <= HOUR:
+            continue
+        job, secs = m.group(6), int(m.group(7) or m.group(10))
+        row = jobs.setdefault(job, [0, 0, 0])
+        row[0] += 1
+        row[1] += secs
+        row[2] = max(row[2], secs)
+        held += secs
+        if m.group(9):
+            stops.append(f"{m.group(9)}: {job} at {hh:02d}:{mi:02d} after {secs}s")
+    return jobs, stops, held
+
+
+def log(job="", lines=40, engine=None, now=None):
+    """The engine's own notes, read back - nothing is changed: each timer job's last run (longest waiting first),
+    whether Outlook is resting, the last hour of background Outlook jobs off the gate's log and its last lines, one
+    timer job's own log when named, and when each job's log was last written (a line goes in at every start).
+    -> (ok, said, {"kind": "engine_log", "report"})"""
+    engine = engine or ENGINE
+    now = time.time() if now is None else now
+    job = str(job or "").strip().lower()
+    if job and not JOB_NAME.fullmatch(job):
+        raise ValueError(f"'{job[:40]}' isn't a timer job's name (small letters, digits and _, e.g. planner_week).")
+    try:
+        n = max(1, min(int(lines or 40), LOG_LINES))
+    except (TypeError, ValueError):
+        n = 40
+    out = [f"Engine log, {_when(now)} on this PC"]
+
+    timers = _json(os.path.join(engine, TIMERS))
+    runs = sorted((float(v), k) for k, v in timers.items() if isinstance(v, (int, float)))
+    out += ["", f"Timer jobs, longest since their last run first ({TIMERS}):"]
+    out += [f"  {k[:24]:<24} {_when(t)}   {_ago(now - t)} ago" for t, k in runs] or ["  (none saved yet)"]
+
+    rest = _json(os.path.join(engine, GATE_REST))
+    until = float(rest.get("until") or 0)
+    out += ["", f"Outlook rest: till {_when(until)[-5:]} - {str(rest.get('why') or '')[:160]}" if until > now
+            else "Outlook rest: none"]
+    if rest.get("ended"):
+        out.append(f"Last job ended: {str(rest.get('job') or '?')[:120]} at {_when(float(rest['ended']))}"
+                   + (f" after {rest['seconds']}s" if rest.get("seconds") is not None else ""))
+
+    gate = _tail_lines(os.path.join(engine, GATE_LOG), 3000)
+    jobs, stops, held = _gate_hour(gate, now)
+    total = sum(r[0] for r in jobs.values())
+    out += ["", f"Outlook jobs in the last hour ({GATE_LOG}): {total} runs, Outlook held {_ago(held)}"
+                + (f", plus up to {_ago(total * BREATHER)} of breathers before them" if total else "")]
+    for name, (r, secs, longest) in sorted(jobs.items(), key=lambda kv: (-kv[1][1], kv[0])):
+        out.append(f"  {name[:40]:<40} {r:>3} runs  avg {secs // r}s  longest {longest}s")
+    out += ["  " + s for s in stops]
+    out += ["", f"Its last {n} lines:"] + (["  " + ln for ln in gate[-n:]] or ["  (no lines yet)"])
+
+    if job:
+        own = f"_bg_{job}.log"
+        got = _tail_lines(os.path.join(engine, own), n)
+        out += ["", f"{job}'s own log ({own}), last {n} lines:"]
+        out += ["  " + ln for ln in got] or ["  (not there: no timer job by that name has run on this PC)"]
+
+    logs = []
+    try:
+        for name in os.listdir(engine):
+            if name.startswith("_bg_") and name.endswith(".log"):
+                logs.append((os.path.getmtime(os.path.join(engine, name)), name))
+    except OSError:
+        pass
+    out += ["", "Each timer job's own log, last written (a line goes in at every start):"]
+    out += [f"  {name[:40]:<40} {_when(t)}" for t, name in sorted(logs)] or ["  (none)"]
+
+    said = f"Engine log: {total} background Outlook jobs in the last hour, Outlook held {_ago(held)}"
+    if job:
+        said += (f"; {job} last ran {_when(timers[job])} ({_ago(now - timers[job])} ago)"
+                 if isinstance(timers.get(job), (int, float)) else f"; {job} has no last run saved")
+    return True, said + ".", {"kind": "engine_log", "report": "\n".join(out)[-60000:]}

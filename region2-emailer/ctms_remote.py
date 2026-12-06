@@ -63,6 +63,8 @@ An upload into CTMS, and the weight after it (CTMS's import reads no weight):
     python ctms_remote.py order-weight-save       item Save + Exit, then the order's Save; then order-close
     python ctms_remote.py update [--branch B] [--all]    the work PC pulls new code from GitHub
     python ctms_remote.py engine [status|stop|start|restart]   the toolkit's engine on the work PC (04/12)
+    python ctms_remote.py engine log [--job planner_week] [--lines 40]   its own notes read back: when each
+                                                  timer job last ran, the Outlook gate's timings, one job's log
     python ctms_remote.py switch NAME on|off [--text T]          one switch file there, e.g. look_only.on off
     python ctms_remote.py preflight               engine_preflight.py on the work PC, its report printed
     python ctms_remote.py autostart on|off        the engine starting at logon on the work PC
@@ -1152,8 +1154,10 @@ def main(argv=None):
     p.add_argument("--branch", default="main")
     p.add_argument("--all", action="store_true", help="the whole toolkit, not just the bridge's folder")
     sub.add_parser("state-fetch", help="the engine's state zips from the dashboard into the work PC's toolkit folder")
-    p = sub.add_parser("engine", help="the toolkit's engine on the work PC: status, stop, start or restart")
-    p.add_argument("what", nargs="?", default="status", choices=("status", "stop", "start", "restart"))
+    p = sub.add_parser("engine", help="the toolkit's engine on the work PC: status, stop, start, restart or log")
+    p.add_argument("what", nargs="?", default="status", choices=("status", "stop", "start", "restart", "log"))
+    p.add_argument("--job", default="", help="log: that timer job's own log too, e.g. planner_week")
+    p.add_argument("--lines", type=int, default=40, help="log: the last this many lines of each log (200 at most)")
     p = sub.add_parser("switch", help="one of the engine's switch files on the work PC, e.g. look_only.on off")
     p.add_argument("name")
     p.add_argument("state", choices=("on", "off"))
@@ -1355,6 +1359,12 @@ def run(a):
     if c == "update":
         return cmd_update(a)
     if c == "engine":
+        if a.what == "log":                     # read only: nothing on the work PC is changed
+            args = {"option": "log", "text": a.job, "amount": max(1, min(a.lines, 200))}
+            result, payload = ask("engine", wait_total=120, **args)
+            rc = report(c, args, result, None)
+            print((payload or {}).get("report") or "")
+            return rc
         return report(c, {"option": a.what}, *ask("engine", wait_total=240, option=a.what))
     if c == "switch":
         args = {"option": a.name, "on": a.state == "on", "text": a.text}

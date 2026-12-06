@@ -4398,6 +4398,34 @@ def test_the_bridge_runs_a_switch_job_and_refuses_one_off_the_list(tmp_path, mon
     assert os.listdir(tmp_path) == []
 
 
+def test_the_engine_log_asked_from_home_reaches_the_bridge_with_its_job_and_lines():
+    fresh()
+    code, d = call("/api/ctms/command", {"action": "engine", "option": "log", "text": "planner_week", "amount": 40},
+                   key=AGENT)
+    assert code == 200 and d.get("ok"), d
+    c = S._ctms["queue"][-1]
+    assert (c["action"], c["option"], c["text"], c["amount"]) == ("engine", "log", "planner_week", 40)
+    fresh()
+
+
+def test_the_bridge_reads_the_engines_notes_back_and_changes_nothing(tmp_path, monkeypatch):
+    import engine_admin
+    monkeypatch.setattr(engine_admin, "ENGINE", str(tmp_path))
+    (tmp_path / "_bg_planner_week.log").write_text("=== 04/12 18:11:02 planner_week.py refresh\n", encoding="utf-8")
+    desk = _StateDesk({})
+    b = B.Bridge(desk, 1, "")
+    b.handle({"action": "engine", "id": 7, "option": "log", "text": "planner_week", "amount": 5})
+    res = desk.results[-1]
+    assert res["ok"] and res["detail"].startswith("Engine log: 0 background Outlook jobs") and \
+        res["payload"]["kind"] == "engine_log"
+    assert "  === 04/12 18:11:02 planner_week.py refresh" in res["payload"]["report"]
+    b.handle({"action": "engine", "id": 8, "option": "log", "text": "..\\tracker"})
+    assert not desk.results[-1]["ok"] and "isn't a timer job's name" in desk.results[-1]["detail"]
+    b.handle({"action": "engine", "id": 9, "option": "erase"})
+    assert not desk.results[-1]["ok"] and "status, stop, start, restart or log" in desk.results[-1]["detail"]
+    assert os.listdir(tmp_path) == ["_bg_planner_week.log"]
+
+
 def test_state_fetch_with_nothing_on_the_dashboard_says_to_push_first(tmp_path):
     said = []
     B.Bridge(_StateDesk({"tracker.json": b"{}"}), 1, "").state_fetch(
