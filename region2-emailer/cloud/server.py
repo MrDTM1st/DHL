@@ -324,6 +324,10 @@ CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep",
                              # orders noted as asked (haulier_asks.record) - a note only, nothing sent
                              "ask_note"))
 _ASK_NOTE_ORDER = re.compile(r"[A-Za-z0-9/_\-]{1,40}")
+# the Teams group chats /api/ctms/teams may post in, by name - the same list as work_pc/ctms_teams.GROUP_CHATS, where
+# the opened chat is checked by this name before anything is pasted. Ids come with each message, never kept here.
+TEAMS_GROUPS = ("DigiHaul - Network Rail Planning",)
+_TEAMS_CHAT_ID = re.compile(r"19:[0-9a-f]{32}@thread\.v2")
 _TOOLKIT_GATED = frozenset(("/api/ctms/import", "/api/ctms/check", "/api/ctms/teams", "/api/ctms/todo/answer",
                             "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch",
                             "/api/ctms/rejection", "/api/ctms/rail", "/api/mail/command", "/api/mail/approve"))
@@ -2394,10 +2398,16 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "A Teams message from the chat goes only on his word - say what he "
                                                  "said (said). Nothing sent."})
             email, text = str(data.get("email") or "").strip().lower(), str(data.get("text") or "").strip()
+            # a group chat instead (his 07/12: "put it in the DigiHaul Teams group chat"): only one named in
+            # TEAMS_GROUPS, opened by its id and checked on the work PC by its name - nobody is noted as asked
+            group, chat_id = str(data.get("group") or "").strip(), str(data.get("chat_id") or "").strip()
+            if group and (group not in TEAMS_GROUPS or not _TEAMS_CHAT_ID.fullmatch(chat_id)):
+                return self._json(400, {"error": "Not a group chat messages may go to, or no chat id - nothing sent."})
             with _lock:
                 _ctms_sweep_locked()
-                who = next((p for p in (_panel.get("noc_teams") or [])
-                            if str(p.get("email") or "").strip().lower() == email), None) if email else None
+                who = ({"name": group, "email": ""} if group else
+                       next((p for p in (_panel.get("noc_teams") or [])
+                             if str(p.get("email") or "").strip().lower() == email), None) if email else None)
                 busy = [c for c in _ctms["queue"] if c["action"] == "teams_send"] or (
                     _ctms["running"] and _ctms["running"].get("action") == "teams_send")
                 if not who:
@@ -2424,12 +2434,14 @@ class Handler(BaseHTTPRequestHandler):
                         _ctms_note_locked(f"Claude is sending one Teams message to {who.get('name') or email} on "
                                           f'his word in the chat: "{said}"')
                     by = "dashboard" if dash else "claude"
-                    _ctms["queue"].append({"id": cid, "action": "teams_send", "email": who["email"],
-                                           "name": str(who.get("name") or "")[:60], "text": text,
-                                           "orders": [str(o)[:40] for o in (data.get("orders") or [])][:12],
-                                           "haulier": str(data.get("haulier") or "")[:60],
-                                           "dry": bool(data.get("dry")), "by": by, "said": said,
-                                           "queued_at": time.time()})
+                    _ctms["queue"].append(dict({"id": cid, "action": "teams_send", "email": who["email"],
+                                                "name": str(who.get("name") or "")[:60], "text": text,
+                                                "orders": [] if group else
+                                                [str(o)[:40] for o in (data.get("orders") or [])][:12],
+                                                "haulier": str(data.get("haulier") or "")[:60],
+                                                "dry": bool(data.get("dry")), "by": by, "said": said,
+                                                "queued_at": time.time()},
+                                               **({"group": group, "chat_id": chat_id} if group else {})))
                     _ctms["asked"][cid] = by
                     _ctms_cv.notify_all()
                     out = (200, {"ok": True, "id": cid, "online": _ctms_online()})

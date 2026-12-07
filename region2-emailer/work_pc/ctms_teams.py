@@ -59,9 +59,31 @@ class Stop(Exception):
     pass
 
 
+# The group chats a message may go to (his 07/12: "put it in the DigiHaul Teams group chat"), by the name Teams shows -
+# the chat opened by its id must carry exactly this name in its window title, or nothing is pasted. The id itself is
+# never kept here (this file is public): the dashboard is handed it with each message.
+GROUP_CHATS = ("DigiHaul - Network Rail Planning",)
+CHAT_ID = re.compile(r"19:[0-9a-f]{32}@thread\.v2")
+
+
 def chat_link(email):
     """Teams' own link for a chat with that address."""
     return "msteams:/l/chat/0/0?users=" + quote(str(email or "").strip(), safe="@.")
+
+
+def group_link(chat_id):
+    """Teams' own link for a group chat, by its id (19:...@thread.v2 - the one Teams' notification emails carry)."""
+    return "msteams:/l/chat/" + quote(str(chat_id or "").strip(), safe=":@.") + "/conversations"
+
+
+def is_chat_named(title, name):
+    """Is this Teams window title that group chat, by its whole name? "Chat | DigiHaul - Network Rail Planning |
+    Microsoft Teams" - never a chat whose name only starts or ends the same."""
+    t = re.sub(r"\s+", " ", str(title or "")).strip().lower()
+    if not t.endswith(TITLE_END) or not str(name or "").strip():
+        return False
+    parts = [p.strip() for p in t[: -len(TITLE_END)].split("|") if p.strip()]
+    return bool(parts) and parts[-1] == re.sub(r"\s+", " ", str(name)).strip().lower()
 
 
 def name_words(email, name=""):
@@ -410,24 +432,39 @@ def _fill_and_send(s, hwnd, who, text, dry):
 
 def send(email, name, text, dry=False):
     """The message to that person in the work PC's Teams -> {"ok", "said", "payload"}. Stop says where it stopped."""
-    import ctms_act
-    import ctms_tabs
     text = str(text or "").strip()
     words = name_words(email, name)
     if not (re.fullmatch(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", str(email or "").strip()) and words):
         raise Stop("No address to message.")
+    who = " ".join(w.capitalize() for w in words)
+    return _send(chat_link(email), lambda t: is_chat_with(t, words), who, text, dry)
+
+
+def send_group(chat_id, chat_name, text, dry=False):
+    """The message to one of GROUP_CHATS in the work PC's Teams, opened by its id and checked by its name."""
+    chat_id, chat_name = str(chat_id or "").strip(), str(chat_name or "").strip()
+    if chat_name not in GROUP_CHATS:
+        raise Stop(f"'{chat_name}' is not a group chat messages may go to - nothing sent.")
+    if not CHAT_ID.fullmatch(chat_id):
+        raise Stop("No group chat id to open (19:...@thread.v2) - nothing sent.")
+    return _send(group_link(chat_id), lambda t: is_chat_named(t, chat_name), chat_name, str(text or "").strip(), dry)
+
+
+def _send(link, is_it, who, text, dry):
+    """Open the chat by its link, wait for the Teams window `is_it` names, then fill and send (or rehearse)."""
+    import ctms_act
+    import ctms_tabs
     if not text or len(text) > 4000:
         raise Stop("No text to send, or far too long for a chat.")
-    who = " ".join(w.capitalize() for w in words)
     before = ctms_window.user32.GetForegroundWindow()            # put back once it is done
     hwnd = None
     try:
         # the plain chat link: a message riding in the link was typed into the box twice (01/11 test), so the text
         # is pasted once the box is seen to be empty
-        os.startfile(chat_link(email))
+        os.startfile(link)
         end = time.time() + OPEN_SECONDS
         while time.time() < end and not hwnd:
-            hwnd = next((h for h, t in windows() if is_chat_with(t, words)), None)
+            hwnd = next((h for h, t in windows() if is_it(t)), None)
             if not hwnd:
                 time.sleep(0.5)
         if not hwnd:

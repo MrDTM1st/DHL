@@ -4508,3 +4508,65 @@ if __name__ == "__main__":
     print(f"\n{len(tests) - failed}/{len(tests)} passed")
     _httpd.shutdown()
     sys.exit(1 if failed else 0)
+
+
+# ---- his 07/12 "put it in the DigiHaul Teams group chat": a named group chat, opened by its id, checked by its name ----
+GROUP_ID = "19:" + "0123456789abcdef" * 2 + "@thread.v2"            # made up
+
+
+def test_a_group_chat_opens_by_its_id_and_only_its_own_name_will_do():
+    assert TM.group_link(GROUP_ID) == "msteams:/l/chat/" + GROUP_ID + "/conversations"
+    assert tuple(S.TEAMS_GROUPS) == tuple(TM.GROUP_CHATS)               # the dashboard and the work PC agree
+    name = TM.GROUP_CHATS[0]
+    assert TM.is_chat_named(f"Chat | {name} | Microsoft Teams", name)
+    assert TM.is_chat_named(f"Chat |  {name.upper()}  | Microsoft Teams", name)
+    for wrong in (f"Chat | {name} (old) | Microsoft Teams", f"Chat | {name[:-3]} | Microsoft Teams",
+                  "Chat | Rich Brumby | Microsoft Teams", name, f"Chat | {name} | Outlook"):
+        assert not TM.is_chat_named(wrong, name), wrong
+    for chat_id, chat in (("19:abc@thread.v2", name), (GROUP_ID, "Some Other Group"), ("", name)):
+        try:
+            TM.send_group(chat_id, chat, "Hi", dry=True)
+            raise AssertionError("opened " + repr((chat_id, chat)))
+        except TM.Stop as e:
+            assert "nothing sent" in str(e)
+
+
+def test_the_bridge_sends_to_a_group_chat_by_its_id_and_name():
+    keep = (TM.send, TM.send_group, B.LOG)
+    B.LOG = os.path.join(tempfile.gettempdir(), "ctms_bridge_test_log.jsonl")
+    calls = []
+    TM.send = lambda *a, **k: calls.append(("person",) + a) or {"ok": True, "said": "person"}
+    TM.send_group = lambda chat_id, name, text, dry=False: calls.append(("group", chat_id, name, text, dry)) or {
+        "ok": True, "said": f"Sent to {name} on Teams.", "payload": {"kind": "teams", "img": ""}}
+    try:
+        desk = _Rec()
+        b = B.Bridge(desk, 1, "", allow_control=True)
+        b.armed = True
+        b.handle({"id": 1, "action": "teams_send", "group": TM.GROUP_CHATS[0], "chat_id": GROUP_ID, "email": "",
+                  "name": TM.GROUP_CHATS[0], "text": "MAN-01000001 load and go", "dry": True})
+        assert desk.sent[-1][1]["ok"] and calls == [("group", GROUP_ID, TM.GROUP_CHATS[0], "MAN-01000001 load and go",
+                                                      True)]
+    finally:
+        TM.send, TM.send_group, B.LOG = keep
+
+
+def test_claude_posts_only_to_a_listed_group_chat_on_his_words_and_notes_nobody_as_asked():
+    fresh()
+    try:
+        body = {"group": S.TEAMS_GROUPS[0], "chat_id": GROUP_ID, "text": "MAN-01000001 load and go", "said": "Send it",
+                "orders": ["9100001"]}
+        assert call("/api/ctms/teams", dict(body, said=""), key=AGENT)[0] == 400          # his words, as ever
+        assert call("/api/ctms/teams", dict(body, group="Some Other Group"), key=AGENT)[0] == 400
+        assert call("/api/ctms/teams", dict(body, chat_id="19:nope@thread.v2"), key=AGENT)[0] == 400
+        code, r = call("/api/ctms/teams", body, key=AGENT)
+        assert code == 409                                                                 # his switch is off
+        S._ctms["control_until"] = time.time() + 600
+        code, r = call("/api/ctms/teams", body, key=AGENT)
+        assert code == 200
+        q = S._ctms["queue"][-1]
+        assert q == dict(q, action="teams_send", group=S.TEAMS_GROUPS[0], chat_id=GROUP_ID, email="", orders=[],
+                         by="claude", said="Send it")
+    finally:
+        S._ctms["control_until"] = 0.0
+        S._ctms["armed_for"] = None
+        S._ctms["queue"] = []

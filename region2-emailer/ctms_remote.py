@@ -1176,7 +1176,9 @@ def main(argv=None):
     p.add_argument("--map", default="", help='with --rail: which folder inside it each plan goes in, '
                                              'e.g. "master=Haulage; BS=British Steel"')
     p = sub.add_parser("teams", help="one message to DHL NOC in the work PC's Teams, on his word in the chat")
-    p.add_argument("--to", required=True, help="a first name or address on the dashboard's DHL NOC list")
+    p.add_argument("--to", default="", help="a first name or address on the dashboard's DHL NOC list")
+    p.add_argument("--group", default="", help='a group chat instead, by its name in Teams, e.g. "DigiHaul - Network '
+                                               'Rail Planning" (its id from config.json teams_groups)')
     p.add_argument("--file", required=True, help="the message exactly as he read it in the chat (UTF-8 text)")
     p.add_argument("--said", required=True, help='his words in the chat, e.g. "Send it"')
     p.add_argument("--orders", default="", help="the orders it asks about, comma-separated (noted as asked NOC)")
@@ -1411,6 +1413,11 @@ def cmd_teams(a):
         raise Stop("The message file is empty - nothing sent.")
     if any(d in text for d in NOC_DASHES):
         raise Stop("The message has an em or en dash in it - none go to NOC (his rule). Nothing sent.")
+    if bool(a.group) == bool(a.to):
+        raise Stop("Say who it goes to: --to (someone on the NOC list) or --group (a group chat), not both.")
+    if a.group:
+        return _send_teams({"group": a.group, "chat_id": group_chat_id(a.group), "text": text, "said": a.said,
+                            "dry": bool(a.dry)}, a.group, a.dry)
     code, st = http("GET", "/api/status")
     people = ((st or {}).get("panel") or {}).get("noc_teams") or [] if code == 200 else []
     want = a.to.strip().lower()
@@ -1419,11 +1426,34 @@ def cmd_teams(a):
         names = ", ".join(str(p.get("name") or "?") for p in people) or "nobody"
         raise Stop(f"'{a.to}' is not one person on the DHL NOC list (it has: {names}) - nothing sent.")
     orders = [o.strip() for o in a.orders.split(",") if o.strip()]
-    code, r = http("POST", "/api/ctms/teams", {"email": who[0]["email"], "text": text, "said": a.said,
-                                               "orders": orders, "haulier": a.haulier, "dry": bool(a.dry)})
+    return _send_teams({"email": who[0]["email"], "text": text, "said": a.said, "orders": orders,
+                        "haulier": a.haulier, "dry": bool(a.dry)}, who[0].get("name") or who[0]["email"], a.dry)
+
+
+def group_chat_id(name):
+    """A group chat's Teams id from the home config.json (teams_groups: {name: "19:...@thread.v2"}) - kept there, not
+    in the repo. Stop when it isn't known."""
+    try:
+        with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+            groups = (json.load(f) or {}).get("teams_groups") or {}
+    except (OSError, ValueError):
+        groups = {}
+    cid = str(groups.get(name) or "").strip()
+    if not cid:
+        raise Stop(f"No Teams id for the group chat '{name}' in config.json teams_groups - nothing sent.")
+    return cid
+
+
+def _send_teams(body, who, dry):
+    """The message to the dashboard's Teams endpoint, then the work PC's answer waited for."""
+    code, r = http("POST", "/api/ctms/teams", body)
     if code != 200:
         raise Stop(r.get("error") or f"The dashboard answered HTTP {code}.", 5 if code == 409 else 1)
-    print(f"Queued for the work PC's Teams (#{r['id']}), to {who[0].get('name') or who[0]['email']}"
+
+    class a:                                    # the rest reads like it did when it was one function
+        pass
+    a.dry = dry
+    print(f"Queued for the work PC's Teams (#{r['id']}), to {who}"
           + (" - a DRY RUN: everything but Send" if a.dry else "")
           + ("" if r.get("online") else " - the work PC bridge is offline right now"))
     deadline = time.time() + 240

@@ -1822,7 +1822,12 @@ class Bridge:
                 # a dashboard message to DHL NOC, sent in this PC's Teams (his ask 01/11) - ctms_teams checks the chat,
                 # the box and the text before pressing Teams' own Send, and stops with nothing sent on anything else
                 try:
-                    got = ctms_teams.send(cmd.get("email"), cmd.get("name"), cmd.get("text"), dry=bool(cmd.get("dry")))
+                    if cmd.get("group"):         # one of ctms_teams.GROUP_CHATS (his 07/12: the DigiHaul chat)
+                        got = ctms_teams.send_group(cmd.get("chat_id"), cmd.get("group"), cmd.get("text"),
+                                                    dry=bool(cmd.get("dry")))
+                    else:
+                        got = ctms_teams.send(cmd.get("email"), cmd.get("name"), cmd.get("text"),
+                                              dry=bool(cmd.get("dry")))
                 except ctms_teams.Stop as e:
                     return done(False, f"Not sent: {e}")
                 return done(got["ok"], got["said"], got.get("payload") or None)
