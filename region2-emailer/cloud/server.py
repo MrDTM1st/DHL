@@ -83,7 +83,8 @@ CTMS_OBSERVE = ("look", "capture", "net")          # the dashboard's own buttons
 CTMS_READ = ("see", "wait", "tabs", "probe", "fields", "use",   # Claude looking
              "prompt",                   # ... at the "open or save?" box CTMS's browser puts up after an export
              "book_recall",              # ... and what the work PC's own record says a Book made (book_record)
-             "form_read")                # ... and the Haulier Rejection Form, read by name (11/11)
+             "form_read",                # ... and the Haulier Rejection Form, read by name (11/11)
+             "teams_read")               # ... and his Teams chats read back on the work PC, nothing typed (07/12)
 CTMS_DRIVE = ("steps", "paste",          # a batch of the window steps below / Claude's own text pasted
               "click", "type", "key", "select", "scroll", "hover", "goto", "back", "forward",
               "reload", "dialog", "tab", "drag",   # Claude acting - only while the switch is on
@@ -542,6 +543,10 @@ def _ctms_args(action, data):
         out["name"] = str(data.get("name") or "")[:60]
         out["text"] = str(data.get("text") or "")[:4000]
         out["dry"] = bool(data.get("dry"))
+    if action == "teams_read":                    # Teams' own link opens a chat only with someone on the NOC list
+        email = str(data.get("email") or "").strip().lower()
+        if email and any(str(p.get("email") or "").strip().lower() == email for p in (_panel.get("noc_teams") or [])):
+            out["email"] = email
     if data.get("dir") in ("up", "down", "left", "right", "to"):
         out["dir"] = data["dir"]
     if data.get("target") in ("ctms", "page", "form"):      # which window the bridge works (form: 11/11)

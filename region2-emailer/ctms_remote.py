@@ -26,6 +26,10 @@ CTMS on the work PC, from the home PC - how Claude sees it and works it.
     python ctms_remote.py teams --to Rich --file MSG.txt --said "Send it" [--orders A,B] [--dry]
                                                   one message to DHL NOC in the work PC's Teams, on his word
                                                   (needs his Look mum, no hands on - never switched on for it)
+    python ctms_remote.py teams-read "Pat" [--n 15]   one chat in the work PC's Teams read back, nothing typed -
+                                                  Teams marks it read (07/12); a DHL NOC person's chat can open
+                                                  by Teams' own link when its list isn't showing
+    python ctms_remote.py teams-chats [--unread]  the chat list there, unread ones starred - opens nothing
     python ctms_remote.py steps "click X,Y" "key tab" "type 977.50" "wait 1.5" ...
                                                   run on the work PC in one go, one picture at the end
                                                   (also double/right X,Y, drag X,Y X,Y, paste TEXT)
@@ -1178,6 +1182,11 @@ def main(argv=None):
     p.add_argument("--orders", default="", help="the orders it asks about, comma-separated (noted as asked NOC)")
     p.add_argument("--haulier", default="DHL NOC")
     p.add_argument("--dry", action="store_true", help="everything but Send, then the box emptied again")
+    p = sub.add_parser("teams-read", help="one chat in the work PC's Teams read back - nothing typed (Teams marks it read)")
+    p.add_argument("chat", help="the chat's name as Teams lists it, or enough of it to pick one")
+    p.add_argument("--n", type=int, default=15, help="how many of its last messages (60 at most)")
+    p = sub.add_parser("teams-chats", help="the chat list in the work PC's Teams - opens nothing")
+    p.add_argument("--unread", action="store_true", help="only the chats with unread messages")
     a = ap.parse_args(argv)
     try:
         BASE, KEY = _desk()
@@ -1384,6 +1393,8 @@ def run(a):
         return report(c, args, *ask("shared_folder", wait_total=120, **args))
     if c == "teams":
         return cmd_teams(a)
+    if c in ("teams-read", "teams-chats"):
+        return cmd_teams_read(a)
     raise Stop(f"Unknown command {c}")
 
 
@@ -1434,6 +1445,45 @@ def cmd_teams(a):
             print("Picture of Teams: " + path)
         return 0 if ok else 3
     raise Stop("No answer from the work PC in 4 minutes - look at Teams before sending it again.", 4)
+
+
+def noc_person(people, want):
+    """The one person on the dashboard's DHL NOC list `want` names - their address or whole name, else the one name
+    starting with it, else the one containing it -> that entry, or None (nobody, or more than one)."""
+    w = " ".join(str(want or "").split()).lower()
+    if not w:
+        return None
+    rows = [(p, str(p.get("email") or "").strip().lower(), str(p.get("name") or "").strip().lower()) for p in people]
+    for test in (lambda e, n: w in (e, n), lambda e, n: n.startswith(w), lambda e, n: w in n):
+        hits = [p for p, e, n in rows if test(e, n)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
+def cmd_teams_read(a):
+    """His Teams read back on the work PC - nothing typed (his 07/12 "Yes, build it"). teams-chats: the chat list, opens
+    nothing. teams-read CHAT: that chat's last messages - Teams marks it read; for someone on the DHL NOC list their
+    address goes too, so Teams' own link can open the chat when its list isn't showing."""
+    if a.cmd == "teams-chats":
+        args = {"option": "unread" if a.unread else "chats"}
+        result, payload = ask("teams_read", wait_total=90, **args)
+        rc = report(a.cmd, args, result, None)
+        for c in (payload or {}).get("chats") or []:
+            print(("* " if c.get("unread") else "  ") + str(c.get("title") or "") + f"  [{c.get('kind') or ''}"
+                  + (f", {c['status']}" if c.get("status") else "") + "]")
+        return rc
+    code, st = http("GET", "/api/status")
+    person = noc_person(((st or {}).get("panel") or {}).get("noc_teams") or [] if code == 200 else [], a.chat)
+    args = {"option": "read", "text": a.chat, "amount": max(1, min(a.n, 60))}
+    if person and person.get("email"):
+        args["email"] = person["email"]
+    result, payload = ask("teams_read", wait_total=120, **args)
+    rc = report(a.cmd, {k: v for k, v in args.items() if k != "email"}, result, None)
+    for m in (payload or {}).get("messages") or []:
+        print(f"  [{m.get('when')}] {m.get('sender')}: {m.get('text')}"
+              + (f"  ({m['reactions']})" if m.get("reactions") else ""))
+    return rc
 
 
 # ---- the order well, read as text (his "yes, build it", 02/11) -------------------------------

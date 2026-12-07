@@ -4426,6 +4426,67 @@ def test_the_bridge_reads_the_engines_notes_back_and_changes_nothing(tmp_path, m
     assert os.listdir(tmp_path) == ["_bg_planner_week.log"]
 
 
+def test_teams_read_is_looking_and_the_bridge_hands_back_what_it_read(monkeypatch):
+    # his 07/12 "Yes, build it": his Teams read back on the work PC, nothing typed - no "Claude can act" needed
+    assert "teams_read" in B.READ and "teams_read" not in B.DRIVE and "teams_read" in S.CTMS_READ
+    chat = {"title": "Pat Jones (Example Ltd)", "kind": "Chat", "unread": False, "status": "", "flags": []}
+    msgs = [{"sender": "Pat Jones (Example Ltd)", "when": "Today at 09:12", "text": "Can you send the times?",
+             "reactions": ""}]
+    asked = []
+    monkeypatch.setattr(B.teams_read, "read", lambda want, n, email: asked.append((want, n, email)) or (chat, msgs))
+    monkeypatch.setattr(B.teams_read, "chats", lambda: [chat])
+    monkeypatch.setattr(B.teams_read, "unread", lambda: [])
+    desk = _StateDesk({})
+    b = B.Bridge(desk, 1, "")
+    b.handle({"action": "teams_read", "id": 21, "option": "read", "text": "pat", "amount": 5,
+              "email": "pat.jones@example.com"})
+    res = desk.results[-1]
+    assert res["ok"] and res["detail"] == "Pat Jones (Example Ltd): the last 1 message(s)."
+    assert res["payload"] == {"kind": "teams_read", "chat": chat, "messages": msgs}
+    assert asked == [("pat", 5, "pat.jones@example.com")]
+    b.handle({"action": "teams_read", "id": 22, "option": "chats"})
+    assert desk.results[-1]["ok"] and desk.results[-1]["payload"] == {"kind": "teams_chats", "chats": [chat]}
+    b.handle({"action": "teams_read", "id": 23, "option": "unread"})
+    assert desk.results[-1]["detail"] == "0 chat(s) with unread messages in Teams' list."
+    monkeypatch.setattr(B.teams_read, "read", lambda want, n, email: (chat, []))
+    b.handle({"action": "teams_read", "id": 24, "option": "read", "text": "pat"})
+    assert not desk.results[-1]["ok"] and "read no messages" in desk.results[-1]["detail"]
+
+    def stop(want, n, email):
+        raise B.teams_read.Stop("Teams isn't open on this PC (no Teams window) - nothing read.")
+    monkeypatch.setattr(B.teams_read, "read", stop)
+    b.handle({"action": "teams_read", "id": 25, "option": "read", "text": "pat"})
+    assert not desk.results[-1]["ok"] and desk.results[-1]["detail"].startswith("Nothing read: Teams isn't open")
+    b.handle({"action": "teams_read", "id": 26, "option": "send", "text": "hello"})
+    assert not desk.results[-1]["ok"] and "It does chats, unread or read" in desk.results[-1]["detail"]
+
+
+def test_claudes_key_may_ask_for_teams_read_and_an_address_goes_only_for_the_noc_list(monkeypatch):
+    fresh()
+    monkeypatch.setitem(S._panel, "noc_teams", [{"name": "Pat Jones", "email": "pat.jones@example.com"}])
+    code, d = call("/api/ctms/command", {"action": "teams_read", "option": "read", "text": "pat", "amount": 15,
+                                         "email": "Pat.Jones@example.com"}, key=AGENT)
+    assert code == 200 and d.get("ok"), d                     # looking: Look mum isn't needed
+    c = S._ctms["queue"][-1]
+    assert (c["action"], c["option"], c["text"], c["amount"], c["email"]) == (
+        "teams_read", "read", "pat", 15, "pat.jones@example.com")
+    code, d = call("/api/ctms/command", {"action": "teams_read", "option": "read", "text": "someone",
+                                         "email": "someone@example.com"}, key=AGENT)
+    assert code == 200 and "email" not in S._ctms["queue"][-1]    # not on the NOC list: no link opens their chat
+    fresh()
+
+
+def test_teams_read_finds_a_noc_person_by_name_its_start_or_address():
+    people = [{"name": "Pat Jones", "email": "pat.jones@example.com"}, {"name": "Sam Lee", "email": "sam.lee@example.com"}]
+    assert R.noc_person(people, "Pat")["email"] == "pat.jones@example.com"
+    assert R.noc_person(people, "sam lee")["email"] == "sam.lee@example.com"
+    assert R.noc_person(people, "SAM.LEE@example.com")["email"] == "sam.lee@example.com"
+    assert R.noc_person(people, "lee")["name"] == "Sam Lee"
+    assert R.noc_person(people, "Kim") is None and R.noc_person(people, " ") is None
+    two = people + [{"name": "Pat Smith", "email": "pat.smith@example.com"}]
+    assert R.noc_person(two, "pat") is None                   # two of them: no address, the list picks by name
+
+
 def test_state_fetch_with_nothing_on_the_dashboard_says_to_push_first(tmp_path):
     said = []
     B.Bridge(_StateDesk({"tracker.json": b"{}"}), 1, "").state_fetch(

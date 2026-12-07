@@ -99,6 +99,7 @@ import ctms_jab
 import ctms_orders
 import ctms_tabs
 import ctms_teams
+import teams_read
 import ctms_update
 import ctms_window
 import pip_here
@@ -127,7 +128,8 @@ OBSERVE = ("look", "capture", "net")          # the dashboard's own buttons
 READ = ("see", "wait", "tabs", "probe", "fields", "use",   # Claude looking: no switch needed
         "prompt",            # ... at the "open or save?" box CTMS's browser puts up (ctms_window.prompts)
         "book_recall",       # ... and what this PC's Book made, from its own record (book_record): CTMS untouched
-        "form_read")         # ... and the Haulier Rejection Form read by name, nothing changed (ctms_form, 11/11)
+        "form_read",         # ... and the Haulier Rejection Form read by name, nothing changed (ctms_form, 11/11)
+        "teams_read")        # ... and his Teams chats read back, nothing typed (teams_read, 07/12)
 DRIVE = ("click", "type", "key", "select", "scroll", "hover", "goto", "back", "forward",
          "reload", "dialog", "tab", "drag",
          "steps", "paste",
@@ -1745,6 +1747,8 @@ class Bridge:
             return self.state_fetch(cmd, done)
         if action in ("engine", "switch", "preflight", "autostart"):
             return self.engine_job(action, cmd, done)
+        if action == "teams_read":
+            return self.teams_read(cmd, done)
         self.refresh(force=True)
         self.scan_window(force=True)
         try:
@@ -1996,6 +2000,30 @@ class Bridge:
         except Exception as e:
             return done(False, f"{action}: {type(e).__name__}: {str(e)[:300]}")
         return done(False, f"'{action}' isn't an engine job.")
+
+    def teams_read(self, cmd, done):
+        """His Teams chats read back - no keys, no mouse (teams_read.py; his 07/12 "Yes, build it"): the chat list
+        (option "chats", or "unread"), or one chat's last messages (option "read": text = the chat's name, amount = how
+        many, email = a DHL NOC person's address for Teams' own link when the list can't be used). Opening a chat
+        marks it read in Teams; the chat that was showing is selected again after."""
+        what = str(cmd.get("option") or "read").strip().lower()
+        try:
+            if what in ("chats", "unread"):
+                got = teams_read.unread() if what == "unread" else teams_read.chats()
+                return done(True, f"{len(got)} chat(s)" + (" with unread messages" if what == "unread" else "")
+                            + " in Teams' list.", {"kind": "teams_chats", "chats": got})
+            if what == "read":
+                chat, msgs = teams_read.read(cmd.get("text") or "", cmd.get("amount") or 15, cmd.get("email") or "")
+                payload = {"kind": "teams_read", "chat": chat, "messages": msgs}
+                if not msgs:
+                    return done(False, f"Opened {chat['title']} in Teams but read no messages (Teams drew none for "
+                                       "UI Automation) - ask again in a moment.", payload)
+                return done(True, f"{chat['title']}: the last {len(msgs)} message(s).", payload)
+        except teams_read.Stop as e:
+            return done(False, f"Nothing read: {e}")
+        except Exception as e:
+            return done(False, f"teams_read: {type(e).__name__}: {str(e)[:300]}")
+        return done(False, f"teams_read '{what[:20]}'? It does chats, unread or read.")
 
     def state_fetch(self, cmd, done, dest=None):
         """The engine's state zips from the dashboard's Files list into the toolkit folder (the one above this), for

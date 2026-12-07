@@ -11,6 +11,8 @@ going to be integrating some things in there as well." His DHL account is signed
 
 The work PC's helpers do the talking (work_pc/ctms_tabs, ctms_window, ctms_teams, ctms_act: standard library only), so
 nothing new is installed and sending is the work PC's proven way.
+Since 07/12 the reading itself is work_pc/teams_read.py, which the work PC's bridge uses as well (his "Yes, build it"
+once Teams here was off limits): `ctms_remote.py teams-read` reads the work PC's Teams.
 
 Reading never types or clicks. `chats` and `unread` only read the list - nothing is opened, so nothing is marked read.
 `read` opens the chat it is given by selecting its entry in Teams' own list (no mouse) - Teams then marks that chat
@@ -39,114 +41,14 @@ WORK_PC = os.path.join(HERE, "work_pc")
 if WORK_PC not in sys.path:
     sys.path.insert(0, WORK_PC)
 
-TREE_ITEM, GROUP, TEXT = 50024, 50026, 50020
-UNREAD = "Unread message "
-KINDS = ("Group chat", "Meeting chat", "Chat")          # longest first: "Group chat X" is not a "Chat"
-STATUSES = ("Available", "Away", "Busy", "Do not disturb", "Offline", "Out of office", "Be right back", "Appear away",
-            "Appear offline", "In a meeting", "In a call", "Presenting", "Focusing", "Off work", "(You)")
-FLAGS = ("Has external participants", "Has pinned messages", "Has context menu", "Has draft", "Muted", "Pinned",
-         "Personal at mention")
-DAYS = r"(?:Today|Yesterday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|\d{1,2}/\d{1,2}(?:/\d{2,4})?)"
-WHEN = re.compile(r"^" + DAYS + r"(?: at)? \d{1,2}:\d{2}\.?$")
+# The reading lives with the work PC's helpers since 07/12 (work_pc/teams_read.py), so the bridge reads the work
+# PC's Teams with the same code (ctms_remote.py teams-read); named here as before.
+from teams_read import (DAYS, FLAGS, GROUP, KINDS, OPEN_SECONDS, RECEIPTS, STATUSES, TEXT,  # noqa: E402,F401
+                        TREE_ITEM, UNREAD, WALK_CAP, WHEN, Stop, _chat_entries, _message_items, _squash,
+                        _Uia, _walk, chats, main_window, parse_chat, parse_messages, pick_chat, read,
+                        senders_in, title_is, unread)
+
 DASHES = ("—", "–")                           # em and en dash: never in a message (his rule for NOC)
-WALK_CAP = 15000                                        # UI Automation elements looked at, at most, per walk
-OPEN_SECONDS = 12
-
-
-class Stop(Exception):
-    pass
-
-
-# ---------- what the names say (no Windows needed: these are what the tests check)
-
-def _squash(s):
-    return " ".join(str(s or "").split())
-
-
-def parse_chat(name):
-    """A chat-list entry's name -> {"title", "kind", "unread", "status", "flags"}; None for anything that isn't a chat
-    ("Mentions", "Drafts", "See more", a team or a channel)."""
-    n = _squash(name)
-    unread = n.startswith(UNREAD)
-    if unread:
-        n = n[len(UNREAD):]
-    kind = next((k for k in KINDS if n.startswith(k + " ")), None)
-    if not kind:
-        return None
-    rest, status, flags = n[len(kind) + 1:], "", []
-    changed = True
-    while changed:                                       # the status and flags sit at the end, in any order
-        changed = False
-        for word in STATUSES + FLAGS:
-            if rest.endswith(" " + word) or rest == word:
-                rest = rest[: -len(word)].rstrip()
-                if word in STATUSES and not status:
-                    status = word
-                elif word in FLAGS:
-                    flags.insert(0, word)
-                changed = True
-    if not rest:
-        return None
-    return {"title": rest, "kind": kind, "unread": unread, "status": status, "flags": flags}
-
-
-def pick_chat(chats, want):
-    """The one chat `want` names: its whole title (any case), else the one title starting with it, else the one
-    containing it. -> the chat, or Stop naming the choices."""
-    w = _squash(want).lower()
-    if not w:
-        raise Stop("Which chat?")
-    for test in (lambda t: t == w, lambda t: t.startswith(w), lambda t: w in t):
-        hits = [c for c in chats if test(c["title"].lower())]
-        if len(hits) == 1:
-            return hits[0]
-        if len(hits) > 1:
-            raise Stop(f"{len(hits)} chats match {want!r}: " + "; ".join(c["title"] for c in hits[:8]) + " - say which.")
-    raise Stop(f"No chat in Teams' list matches {want!r} (the list has {len(chats)}: "
-               + "; ".join(c["title"] for c in chats[:12]) + ").")
-
-
-def senders_in(items):
-    """The people the message list names: each message has a text "<start...> by <sender>" and a text "<sender>"."""
-    texts = [_squash(n) for k, n in items if k == TEXT and n]
-    alone = set(texts)
-    out = set()
-    for t in texts:
-        if " by " in t:
-            who = t.rpartition(" by ")[2].strip()
-            if who in alone:                              # seen on its own too: a sender, not a message saying "by"
-                out.add(who)
-    return sorted(out, key=len, reverse=True)
-
-
-RECEIPTS = ("Sent", "Seen", "Delivered", "Sending")    # Teams puts its delivery status before his own newest message
-
-
-def parse_messages(items, me=""):
-    """The open chat's messages, oldest first -> [{"sender", "when", "text", "reactions"}], out of its UI Automation
-    elements (control type, name) under "Message List". A message group is named "<text> <sender> [N Like reaction.]
-    Today at HH:MM." - its sender is one the list names, so text and sender part where that name ends. A deleted
-    message, a date line or anything else that names nobody is left out. His own messages (`me`) lose the "Sent " /
-    "Seen " Teams puts in front of the newest one."""
-    senders = senders_in(items)
-    out = []
-    for kind, name in items:
-        if kind != GROUP or not name:
-            continue
-        n = _squash(name)
-        for who in senders:
-            m = re.search(re.escape(" " + who) + r"(?: (?P<r>\d+ [^.]*? reactions?\.))? (?P<when>" + DAYS
-                          + r"(?: at)? \d{1,2}:\d{2})\.?$", n)
-            if m and m.start() > 0:
-                text = n[:m.start()].strip()
-                if me and who == me:
-                    first, _, rest = text.partition(" ")
-                    if first in RECEIPTS and rest:
-                        text = rest
-                out.append({"sender": who, "when": m.group("when"), "text": text,
-                            "reactions": (m.group("r") or "").rstrip(".")})
-                break
-    return out
 
 
 def check_text(text):
@@ -161,137 +63,12 @@ def check_text(text):
     return t
 
 
-def title_is(window_title, chat_title):
-    """Is Teams' window showing that chat? "Chat | <title> | Microsoft Teams" - his own chat adds "(You)" after the
-    name, so the middle part is the title or starts with it and a space."""
-    parts = [p.strip().lower() for p in _squash(window_title).split(" | ")]
-    want = _squash(chat_title).lower()
-    return len(parts) >= 3 and (parts[1] == want or parts[1].startswith(want + " "))
-
-
 # ---------- Teams itself (Windows only)
 
 def _teams():
     import ctms_tabs
     import ctms_teams
     return ctms_tabs, ctms_teams
-
-
-def main_window():
-    """Teams' main window here -> (hwnd, title); Stop when Teams isn't up."""
-    _, ctms_teams = _teams()
-    wins = ctms_teams.windows()
-    if not wins:
-        raise Stop("Teams isn't open on this PC (no Teams window) - open the Teams app, signed in to DHL.")
-    return wins[0]
-
-
-class _Uia:
-    """UI Automation for one job on this thread, released at the end."""
-
-    def __enter__(self):
-        ctms_tabs, _ = _teams()
-        self.ole = ctms_tabs.ole32
-        self.hr = self.ole.CoInitializeEx(None, 0)
-        self.s = ctms_tabs._Session()
-        return self.s
-
-    def __exit__(self, *exc):
-        try:
-            self.s.close()
-        finally:
-            if self.hr >= 0:
-                self.ole.CoUninitialize()
-        return False
-
-
-def _walk(s, root, keep, cap=WALK_CAP):
-    """Breadth first from root -> [(element, control type, name)] of what `keep(type, name)` wants, in that order."""
-    out, seen, level = [], 0, [root]
-    while level and seen < cap:
-        deeper = []
-        for el in level:
-            for ch in s.children(el):
-                seen += 1
-                kind = s.control_type(ch)
-                nm = s.name(ch) or ""
-                if keep(kind, nm):
-                    out.append((ch, kind, nm))
-                deeper.append(ch)
-                if seen >= cap:
-                    break
-        level = deeper
-    return out
-
-
-def _chat_entries(s, hwnd):
-    """[(element, chat)] for each chat in the list, top first."""
-    found = _walk(s, s.element(hwnd), lambda k, n: k == TREE_ITEM and bool(n))
-    out = []
-    for el, _, nm in found:
-        c = parse_chat(nm)
-        if c:
-            out.append((el, c))
-    return out
-
-
-def chats():
-    """Every chat in Teams' list -> [chat]. Reads only."""
-    hwnd, _ = main_window()
-    with _Uia() as s:
-        got = _chat_entries(s, hwnd)
-        if not got:                                      # the first look switches Teams' accessibility on
-            time.sleep(1.0)
-            got = _chat_entries(s, hwnd)
-    return [c for _, c in got]
-
-
-def unread():
-    return [c for c in chats() if c["unread"]]
-
-
-def _open(s, hwnd, want):
-    """Select the chat `want` names in Teams' list and wait for Teams to show it -> (the chat, his own name)."""
-    entries = _chat_entries(s, hwnd)
-    if not entries:                                      # the first look switches Teams' accessibility on
-        time.sleep(1.0)
-        entries = _chat_entries(s, hwnd)
-    me = next((c["title"] for _, c in entries if c["status"] == "(You)"), "")
-    chat = pick_chat([c for _, c in entries], want)
-    el = next(e for e, c in entries if c is chat)
-    import ctms_window
-    if not title_is(ctms_window._text(hwnd), chat["title"]):
-        if not s.select(el):
-            raise Stop(f"Teams' list wouldn't open the chat {chat['title']!r} - nothing done.")
-        end = time.time() + OPEN_SECONDS
-        while time.time() < end and not title_is(ctms_window._text(hwnd), chat["title"]):
-            time.sleep(0.4)
-        if not title_is(ctms_window._text(hwnd), chat["title"]):
-            raise Stop(f"Teams didn't show the chat {chat['title']!r} in time (its window reads "
-                       f"{ctms_window._text(hwnd)!r}) - nothing done.")
-    return chat, me
-
-
-def _message_items(s, hwnd):
-    """(control type, name) of everything under the open chat's "Message List", breadth first."""
-    lists = _walk(s, s.element(hwnd), lambda k, n: k == GROUP and n == "Message List", cap=WALK_CAP)
-    if not lists:
-        return []
-    return [(k, n) for _, k, n in _walk(s, lists[0][0], lambda k, n: k in (TEXT, GROUP) and bool(n))]
-
-
-def read(want, n=15):
-    """The last `n` messages of that chat -> (chat, [message]). Opens it: Teams marks it read."""
-    hwnd, _ = main_window()
-    with _Uia() as s:
-        chat, me = _open(s, hwnd, want)
-        msgs = []
-        for _ in range(4):                               # Teams draws the messages for UI Automation on asking
-            msgs = parse_messages(_message_items(s, hwnd), me)
-            if msgs:
-                break
-            time.sleep(1.0)
-    return chat, msgs[-n:] if n else msgs
 
 
 def locked():
