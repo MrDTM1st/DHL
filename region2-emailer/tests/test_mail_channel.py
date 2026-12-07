@@ -487,6 +487,25 @@ def test_claude_can_pin_and_track_refresh_and_sweep_but_queue_nothing_that_sends
         S._queue.clear()
 
 
+def test_claude_can_note_orders_as_asked_and_nothing_else_rides_along():
+    # his 07/12: he pasted the NOC batch to Rich himself, then "update the dashboard"
+    with S._lock:
+        S._queue.clear()
+    code, body = call("/api/command", {"action": "ask_note", "orders": ["6055858", "AH8/12/26PLSW"], "name": "DHL NOC",
+                                       "email": "rich@example.com", "order": "x", "data": {"send": True}}, key=AGENT)
+    assert code == 200, body
+    q = S._queue[-1]
+    assert q["action"] == "ask_note" and q["orders"] == ["6055858", "AH8/12/26PLSW"] and q["name"] == "DHL NOC"
+    assert set(q) == {"action", "orders", "name", "email", "queued_at"}       # no data, order or anything else
+    for bad in ({"orders": [], "name": "DHL NOC"}, {"orders": ["6055858"], "name": ""},
+                {"orders": "6055858", "name": "DHL NOC"}, {"orders": ["a b; rm"], "name": "DHL NOC"},
+                {"orders": [str(i) for i in range(21)], "name": "DHL NOC"}):
+        assert call("/api/command", dict(bad, action="ask_note"), key=AGENT)[0] == 400, bad
+    assert len(S._queue) == 1
+    with S._lock:
+        S._queue.clear()
+
+
 def test_the_dashboards_pin_and_track_keeps_its_track():
     # it was dropped on the way to the engine, so "Pin + track" only ever pinned (found 04/12)
     with S._lock:

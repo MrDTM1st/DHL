@@ -318,7 +318,11 @@ CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep",
                              # his 04/12 "look out for any ad hocs in my inbox and then get started": the
                              # toolkit's own readers - a haulage request form (process_form.py, the order's
                              # upload CSV + its map record) and a DTS (process_dts.py) - files only, no sends
-                             "form", "dts"))
+                             "form", "dts",
+                             # his 07/12 "update the dashboard" after he pasted the NOC batch to Rich himself: the
+                             # orders noted as asked (haulier_asks.record) - a note only, nothing sent
+                             "ask_note"))
+_ASK_NOTE_ORDER = re.compile(r"[A-Za-z0-9/_\-]{1,40}")
 _TOOLKIT_GATED = frozenset(("/api/ctms/import", "/api/ctms/check", "/api/ctms/teams", "/api/ctms/todo/answer",
                             "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch",
                             "/api/ctms/rejection", "/api/ctms/rail", "/api/mail/command", "/api/mail/approve"))
@@ -3302,6 +3306,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(401, {"error": "auth"})
             if data.get("action") not in _TOOLKIT_ALWAYS and _toolkit_off():
                 return self._json(409, {"error": _TOOLKIT_OFF_SAID, "need": "toolkit"})
+            if data.get("action") == "ask_note":
+                # orders + who was asked, checked here: the agent writes them straight onto the asks list
+                orders = data.get("orders")
+                name = str(data.get("name") or "").strip()
+                if (not isinstance(orders, list) or not 0 < len(orders) <= 20
+                        or not all(isinstance(o, str) and _ASK_NOTE_ORDER.fullmatch(o) for o in orders)
+                        or not 0 < len(name) <= 60):
+                    return self._json(400, {"error": "ask_note needs orders (1-20 refs) and a name"})
+                with _lock:
+                    _queue.append({"action": "ask_note", "orders": orders, "name": name,
+                                   "email": str(data.get("email") or "")[:120], "queued_at": time.time()})
+                return self._json(200, {"ok": True})
             with _lock:
                 _queue.append({"action": data.get("action", "preview"), "order": data.get("order", ""),
                                "email": data.get("email"), "sel": data.get("sel"),
