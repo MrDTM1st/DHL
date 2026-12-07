@@ -4520,7 +4520,8 @@ def test_a_group_chat_opens_by_its_id_and_only_its_own_name_will_do():
     name = TM.GROUP_CHATS[0]
     assert TM.is_chat_named(f"Chat | {name} | Microsoft Teams", name)
     assert TM.is_chat_named(f"Chat |  {name.upper()}  | Microsoft Teams", name)
-    for wrong in (f"Chat | {name} (old) | Microsoft Teams", f"Chat | {name[:-3]} | Microsoft Teams",
+    assert TM.is_chat_named(f"Chat | {name} (External) | Microsoft Teams", name)     # as the work PC's Teams shows it
+    for wrong in (f"Chat | {name} (old) | Microsoft Teams", f"Chat | {name} (External) copy | Microsoft Teams", f"Chat | {name[:-3]} | Microsoft Teams",
                   "Chat | Rich Brumby | Microsoft Teams", name, f"Chat | {name} | Outlook"):
         assert not TM.is_chat_named(wrong, name), wrong
     for chat_id, chat in (("19:abc@thread.v2", name), (GROUP_ID, "Some Other Group"), ("", name)):

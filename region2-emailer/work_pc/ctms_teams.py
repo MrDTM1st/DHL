@@ -83,7 +83,10 @@ def is_chat_named(title, name):
     if not t.endswith(TITLE_END) or not str(name or "").strip():
         return False
     parts = [p.strip() for p in t[: -len(TITLE_END)].split("|") if p.strip()]
-    return bool(parts) and parts[-1] == re.sub(r"\s+", " ", str(name)).strip().lower()
+    want = re.sub(r"\s+", " ", str(name)).strip().lower()
+    # Teams marks a chat with people from outside DHL "(External)" - the 07/12 dry run's title read
+    # "Chat | DigiHaul - Network Rail Planning (External) | Microsoft Teams"; that mark and nothing else is let through
+    return bool(parts) and parts[-1] in (want, want + " (external)")
 
 
 def name_words(email, name=""):
