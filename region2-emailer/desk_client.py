@@ -94,6 +94,43 @@ def from_railway():
     return url, key
 
 
+_OPENERS = {}
+
+
+def opener(base):
+    """How this PC reaches the dashboard at base, worked out once per process. The work PC sits behind DHL's
+    PAC-configured proxy, which urllib can't read on its own: without this a script run there (ctms_run.py for the
+    CTMS to-do Run, ctms_book.py for Book) dials the dashboard direct and is refused (WinError 10061). The proxy
+    comes out of the PAC as agent._opener and work_pc/pip_here do it; the local control plane is never proxied; a
+    PC with no proxy (the home PC) is as before. pip_here's notes go to a buffer, never stdout, which callers parse."""
+    if base in _OPENERS:
+        return _OPENERS[base]
+    import contextlib
+    import io
+    import ssl
+    import sys
+    import urllib.request
+    from urllib.parse import urlsplit
+    host = (urlsplit(base).hostname or "").lower()
+    proxy = None
+    if host not in ("127.0.0.1", "localhost"):
+        try:
+            wp = os.path.join(HERE, "work_pc")
+            if wp not in sys.path:
+                sys.path.insert(0, wp)
+            import pip_here
+            with contextlib.redirect_stdout(io.StringIO()):
+                proxy = pip_here.proxy_from_pac()
+        except Exception:
+            proxy = None
+    handler = (urllib.request.ProxyHandler({}) if host in ("127.0.0.1", "localhost") else
+               urllib.request.ProxyHandler({"http": f"http://{proxy}", "https": f"http://{proxy}"}) if proxy else
+               urllib.request.ProxyHandler())
+    _OPENERS[base] = urllib.request.build_opener(handler,
+                                                 urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    return _OPENERS[base]
+
+
 def desk():
     """(base url without the trailing slash, the home PC's key)."""
     url, key = os.environ.get("CTMS_DESK_URL"), os.environ.get("CTMS_DESK_KEY")
