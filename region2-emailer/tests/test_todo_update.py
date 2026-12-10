@@ -57,3 +57,19 @@ def test_bad_answers_add_nothing(tmp_path):
     out, store = _add(tmp_path, form=dict(FORM, alt_phone="123"))
     assert not out["ok"] and "second contact" in out["said"]
     assert not os.path.exists(store) or not ctms_todo.load(store)["items"]
+
+
+def test_his_x_on_a_chat_item_leaves_the_tracker_alone(tmp_path, monkeypatch):
+    import todo_dismiss
+    import tracker
+    rec = {"id": "r1", "kind": "delivery", "orders": ["9000001"], "reply_at": "2026-12-10 08:00",
+           "details": {"x": 1}}
+    tpath = tmp_path / "tracker.json"
+    tpath.write_text(__import__("json").dumps({"records": [rec]}), encoding="utf-8")
+    monkeypatch.setattr(tracker, "PATH", str(tpath))
+    out, store = _add(tmp_path)
+    it = [i for i in ctms_todo.load(store)["items"] if i["kind"] == "update"][0]
+    monkeypatch.setattr(ctms_todo, "_tracker_records", lambda *_: [])
+    res = todo_dismiss.dismiss(it["id"], now="2026-12-10 10:00", store=store, notes_done=str(tmp_path / "nd.json"))
+    assert res["ok"] and not res["tracker"]
+    assert tracker.load()["records"][0]["reply_at"] == "2026-12-10 08:00"

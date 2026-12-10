@@ -65,7 +65,8 @@ def dismiss(item_id, now=None, store=None, notes_done=None):
     if item is None:
         return {"ok": False, "said": "That to-do item is no longer on the list - nothing changed.", "tracker": False}
     reopened = []
-    if item["kind"] == "update" and item.get("source") == "reply":
+    # a reply put on the list from the chat (todo_update.py) took nothing off the tracker: its X takes only the item
+    if item["kind"] == "update" and item.get("source") == "reply" and not (item.get("details") or {}).get("from_chat"):
         d = tracker.load()
         reopened = reopen(item, d, now)
         if reopened:
