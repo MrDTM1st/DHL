@@ -322,7 +322,11 @@ CLAUDE_COMMANDS = frozenset(("order_pin", "tracker_refresh", "booked_sweep",
                              "form", "dts",
                              # his 07/12 "update the dashboard" after he pasted the NOC batch to Rich himself: the
                              # orders noted as asked (haulier_asks.record) - a note only, nothing sent
-                             "ask_note"))
+                             "ask_note",
+                             # his 10/12 "put the ready to go ctms replies in my to do list": a reply read in the chat
+                             # onto the CTMS to-do (todo_update.py checks every answer) - a list item, nothing typed
+                             # in CTMS, nothing sent; the Run stays his
+                             "todo_update"))
 _ASK_NOTE_ORDER = re.compile(r"[A-Za-z0-9/_\-]{1,40}")
 # the Teams group chats /api/ctms/teams may post in, by name - the same list as work_pc/ctms_teams.GROUP_CHATS, where
 # the opened chat is checked by this name before anything is pasted. Ids come with each message, never kept here.
@@ -3334,6 +3338,18 @@ class Handler(BaseHTTPRequestHandler):
                 with _lock:
                     _queue.append({"action": "ask_note", "orders": orders, "name": name,
                                    "email": str(data.get("email") or "")[:120], "queued_at": time.time()})
+                return self._json(200, {"ok": True})
+            if data.get("action") == "todo_update":
+                # a small, flat answers object only: the work PC's todo_update.py checks each answer itself
+                payload = data.get("data")
+                form = payload.get("form") if isinstance(payload, dict) else None
+                if (not isinstance(payload, dict) or not isinstance(form, dict) or len(form) > 20
+                        or not all(isinstance(k, str) and isinstance(v, str) and len(v) <= 300
+                                   for k, v in form.items())
+                        or len(json.dumps(payload)) > 6000):
+                    return self._json(400, {"error": "todo_update needs data {orders, who, form, flag}"})
+                with _lock:
+                    _queue.append({"action": "todo_update", "data": payload, "queued_at": time.time()})
                 return self._json(200, {"ok": True})
             with _lock:
                 _queue.append({"action": data.get("action", "preview"), "order": data.get("order", ""),

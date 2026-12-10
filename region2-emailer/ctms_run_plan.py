@@ -610,6 +610,16 @@ def plan_update(it, rec, found):
         dates = sorted({c.get("date") for c in colls if c.get("date")})
         explain.append(f"{len(colls)} separate pick-ups" + (f" ({', '.join(dates)})" if dates else "") +
                        " - delivery on the earliest day, the collection left for the booking, which splits it (your rule)")
+    elif not colls and answers.get("collect") in COLLECT_DAYS:
+        # a reply put on the list from the chat (todo_update.py, 10/12) for an order the tracker doesn't hold: no yard
+        # hours here, so as below - "yard collection is always pre filled on CTMS" (his 04/11); the delivery goes in
+        # and the bridge still moves the collection's date if it has to come before the delivery
+        explain.append(f"No collection on the record - collected {answers['collect']}: the collection stays as CTMS "
+                       "has it, its date moved only if it falls after the delivery")
+    elif not colls and (it.get("details") or {}).get("from_chat"):
+        # the same, still to pick: his drop-down, as for an afternoon delivery
+        doubt("collect", "Collection day", "", COLLECT_DAYS,
+              "No collection on the record - pick the day it's collected (CTMS keeps its own times)")
     elif len(colls) != 1:
         checks.append({"field": "collect", "label": "Collection", "quote": "", "options": [], "text": False,
                        "why": "No collection on the record - do it by hand"})

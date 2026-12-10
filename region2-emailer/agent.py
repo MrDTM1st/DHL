@@ -2256,6 +2256,32 @@ def main():
                     push_tracker()
                 push_panel()
                 report("done" if res.get("ok") else "error", str(res.get("said") or ""), tail(out, 4))
+            elif action == "todo_update":
+                # his 10/12 "put the ready to go ctms replies in my to do list": a reply the desk never saw (sent to a
+                # colleague's email), its answers read by Claude, onto the CTMS to-do for his Run - nothing typed in
+                # CTMS, nothing sent. todo_update.py checks every answer and takes the tracker's lock
+                import tempfile
+                fd, answers = tempfile.mkstemp(prefix="todo_update_", suffix=".json")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(cmd.get("data") if isinstance(cmd.get("data"), dict) else {}, f)
+                try:
+                    out = run(["todo_update.py", answers], timeout=90)
+                except subprocess.TimeoutExpired:
+                    out = ""
+                finally:
+                    os.remove(answers)
+                res = None
+                for line in reversed(out.splitlines()):
+                    if line.startswith("{"):
+                        try:
+                            res = json.loads(line)
+                        except ValueError:
+                            pass
+                        break
+                if not isinstance(res, dict):
+                    res = {"ok": False, "said": "Not added to the CTMS to-do - see the output."}
+                push_panel()
+                report("done" if res.get("ok") else "error", str(res.get("said") or ""), tail(out, 4))
             elif action == "ctms_todo_run":
                 # the Run button: the ready items typed into CTMS one at a time, each read back (ctms_run.py);
                 # the dashboard switched Look mum, no hands on for this run, and switches it off when told it ended
