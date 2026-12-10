@@ -61,12 +61,11 @@ class Stop(Exception):
 
 
 def http(method, path, body=None, timeout=40):
-    host = (urlsplit(BASE).hostname or "").lower()
-    handlers = [urllib.request.ProxyHandler({})] if host in ("127.0.0.1", "localhost") else []
+    import desk_client      # the work PC reaches the dashboard through DHL's proxy
     req = urllib.request.Request(BASE + path, data=json.dumps(body).encode() if body is not None else None,
                                  headers={"X-Auth": KEY, "Content-Type": "application/json"}, method=method)
     try:
-        with urllib.request.build_opener(*handlers).open(req, timeout=timeout) as r:
+        with desk_client.opener(BASE).open(req, timeout=timeout) as r:
             return r.status, json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         try:
