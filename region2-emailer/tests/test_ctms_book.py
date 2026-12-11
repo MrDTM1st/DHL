@@ -1834,3 +1834,16 @@ def test_service_ids_reads_the_cards_services_tab():
            {"r": "text", "v": "", "lv": 1, "at": [102, 274, 76, 20]}]
     assert B.service_ids(els) == ["NIGHT", "SUN/BANK HOL"]
     assert B.SERVICE_CODES == ("NIGHT", "SAT", "SUN")
+
+
+def test_blank_qty_finds_the_services_empty_qty():
+    import ctms_book as B
+    els = [{"r": "internal frame", "nm": "Order details for 1", "lv": 0, "at": [0, 0, 900, 700]},
+           {"r": "push button", "nm": "Service Id", "lv": 1, "at": [100, 200, 80, 20]},
+           {"r": "text", "v": "NIGHT", "lv": 1, "at": [102, 230, 76, 20]},
+           {"r": "text", "v": "NIGHT WORK", "lv": 1, "at": [200, 230, 76, 20], "st": ["read-only"]},
+           {"r": "text", "v": "0", "lv": 1, "at": [300, 230, 40, 20]}]
+    cell = B.service_cells(els)[0]
+    assert B.blank_qty(els, cell)["at"][0] == 300
+    els[-1]["v"] = "1"
+    assert B.blank_qty(els, cell) is None

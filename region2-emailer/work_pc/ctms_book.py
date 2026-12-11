@@ -496,6 +496,29 @@ def line_wants(refs, orders, qty):
 SERVICE_CODES = ("NIGHT", "SAT", "SUN")     # the services Book puts on a line itself (his 11/12): its times owe them
 
 
+def service_cells(els):
+    """The open card's Services tab: its Service Id cells, top down."""
+    frame = ctms_lines._frame(els, ctms_lines.CARD) or []
+    head = next((e for e in frame if e.get("r") == "push button" and str(e.get("nm") or "").strip() == "Service Id"
+                 and ctms_lines.placed(e)), None)
+    if head is None:
+        return []
+    x, y, w, _h = head["at"]
+    return sorted((e for e in frame if e.get("r") == "text" and ctms_lines.placed(e) and e["at"][1] > y
+                   and x <= e["at"][0] + e["at"][2] // 2 < x + w and str(e.get("v") or "").strip()),
+                  key=lambda e: e["at"][1])
+
+
+def blank_qty(els, cell):
+    """The Qty box on a service's row when it is empty or 0 (a service CTMS takes with Qty 0 charges nothing - seen
+    11/12): the row's editable text, right of the Id, holding "" or 0. None when it's set already."""
+    frame = ctms_lines._frame(els, ctms_lines.CARD) or []
+    return next((e for e in frame if e.get("r") == "text" and ctms_lines.placed(e) and e is not cell
+                 and abs(e["at"][1] - cell["at"][1]) <= 3 and e["at"][0] > cell["at"][0]
+                 and str(e.get("v") or "").strip() in ("", "0", "0.00") and "read-only" not in (e.get("st") or [])),
+                None)
+
+
 def service_ids(els):
     """The open card's Services tab: every Service Id on it, upper case, top down - the cells under its "Service Id"
     heading."""
@@ -1166,8 +1189,17 @@ class Booking:
             self.run([{"action": "click", "screen": ctms_lines.point(new), "after": 0.8},
                       {"action": "type", "text": code, "after": 0.3}, _key("tab", 0.8)])
             els = self.look(card=True)
-            if not any(h.startswith(code) for h in service_ids(els)):
+            cell = next((c for c in service_cells(els) if str(c.get("v")).strip().upper().startswith(code)), None)
+            if cell is None:
                 raise Stop(f"{ref}: {code} didn't take on the Services tab. The card was left unsaved and nothing was booked.")
+            qty = blank_qty(els, cell)
+            if qty is not None:
+                self.type_into(qty, "1")
+                self.run([_key("tab", 0.4)])
+                els = self.look(card=True)
+                cell = next((c for c in service_cells(els) if str(c.get("v")).strip().upper().startswith(code)), cell)
+                if blank_qty(els, cell) is not None:
+                    raise Stop(f"{ref}: {code}'s Qty wouldn't take 1. The card was left unsaved and nothing was booked.")
         if todo:
             self.said.append(f"{ref}: {', '.join(todo)} put on")
         return todo
