@@ -207,7 +207,8 @@ class _Tracker:
         if name == "tracker-escape" and self.fail == "escape":
             return 1
         if name == "tracker-address":
-            im = {"name": _sheet(name=B.SHEET_END), "cell": _sheet(formula=B.SHEET_END), "nowhere": _sheet()}[self.typed_in]
+            where = self.typed_in.pop(0) if isinstance(self.typed_in, list) else self.typed_in   # a list: one a try
+            im = {"name": _sheet(name=B.SHEET_END), "cell": _sheet(formula=B.SHEET_END), "nowhere": _sheet()}[where]
         else:                          # after the paste the cursor is on the whole row, B to G
             im = _sheet(filled="BCDEG", picked="BCDEFG", tooltip=False) if self.pasted else _sheet()
         im.save(os.path.join(self.OUT, "latest.png"))
@@ -247,8 +248,8 @@ def test_the_row_is_found_from_column_bs_end_whatever_row_the_view_was_left_on(t
     assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
     (n1, box), (n2, address), (n3, row) = R.batches[:3]
     assert n1 == "tracker-name-box" and [s for s in box if s["action"] == "click"] == [{"action": "click", "px": B.NAME_BOX}] * 2
-    # its text selected with Home, Shift+End: Excel Online takes Ctrl+A as the whole sheet (11/12)
-    assert [s["key"] for s in box if s["action"] == "key"] == ["home", "shift+end"] and not any(s["action"] == "type" for s in box)
+    # its text selected with Ctrl+A once the cursor is in it (tried live 11/12: Home, Shift+End left the old address)
+    assert [s["key"] for s in box if s["action"] == "key"] == ["ctrl+a"] and not any(s["action"] == "type" for s in box)
     assert n2 == "tracker-address" and [s.get("text") for s in address if s["action"] != "wait"] == [B.SHEET_END]
     assert n3 == "tracker-row" and [s["key"] for s in row if s["action"] == "key"] == ["enter", "ctrl+up", "down"]
 
@@ -262,9 +263,19 @@ def test_an_address_that_lands_in_a_cell_is_escaped_and_never_entered(tmp_path):
         n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
         assert n == 0 and R.pasted == [] and "thrown away with Escape - nothing written" in why
         names = [name for name, _ in R.batches]
-        assert names == ["tracker-name-box", "tracker-address", "tracker-escape"]        # no Enter, no tracker-row
+        assert names == ["tracker-name-box", "tracker-address", "tracker-escape"] * B.NAME_BOX_TRIES   # never entered
         assert R.batches[-1][1][0] == {"action": "key", "key": "escape"}
         assert not any(s.get("key") == "enter" for _, steps in R.batches for s in steps)
+
+
+def test_keys_that_missed_the_name_box_once_are_escaped_and_it_is_tried_again(tmp_path):
+    # 11/12: right after the tab switch the clicks didn't reach the Name Box and the address went nowhere; the second
+    # try, with the cursor in it, went in and the row went on
+    for first in ("nowhere", "cell"):
+        R = _Walk(str(tmp_path), [_sheet()], typed_in=[first, "name"])
+        assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+        names = [name for name, _ in R.batches]
+        assert names[:5] == ["tracker-name-box", "tracker-address", "tracker-escape", "tracker-name-box", "tracker-address"]
 
 
 def test_an_escape_that_doesnt_go_says_to_look_at_the_tracker_now(tmp_path):
