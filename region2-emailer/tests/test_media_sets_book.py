@@ -77,6 +77,7 @@ def test_job_is_pass_dh_total_no_per_order_emails():
     assert (j["carrier"], j["trailer"], j["haulage"], j["date"], j["emails"]) == \
         ("PASS_DH", "NR_TRANSIT", 390.0, "14/12/2026", "none")
     assert j["strategy"] == "Strategy 7 - Transit/Courier" and j["region"] == "R2"
+    assert j["services"] == ["NIGHT", "SUN"]
 
 
 def test_email_texts_and_address_checks():

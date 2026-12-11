@@ -492,6 +492,25 @@ def line_wants(refs, orders, qty):
     return out
 
 
+
+SERVICE_CODES = ("NIGHT", "SAT", "SUN")     # the services Book puts on a line itself (his 11/12): its times owe them
+
+
+def service_ids(els):
+    """The open card's Services tab: every Service Id on it, upper case, top down - the cells under its "Service Id"
+    heading."""
+    frame = ctms_lines._frame(els, ctms_lines.CARD) or []
+    head = next((e for e in frame if e.get("r") == "push button" and str(e.get("nm") or "").strip() == "Service Id"
+                 and ctms_lines.placed(e)), None)
+    if head is None:
+        return []
+    x, y, w, _h = head["at"]
+    cells = sorted((e for e in frame if e.get("r") == "text" and ctms_lines.placed(e) and e["at"][1] > y
+                    and x <= e["at"][0] + e["at"][2] // 2 < x + w and str(e.get("v") or "").strip()),
+                   key=lambda e: e["at"][1])
+    return [str(e.get("v")).strip().upper() for e in cells]
+
+
 class Booking:
     """One Book press. run(steps): steps carried out in CTMS's window, raising when one fails; read(): the Access Bridge's
     elements; seen(name, box): whether a template shows there now; t: the templates; stopped(): whether Stop has been
@@ -1133,6 +1152,26 @@ class Booking:
         self.run([{"action": "click", "screen": _at(cancel), "after": 0.4}] if cancel is not None else [_key("escape", 0.4)])
         self.look(card=True)
 
+    def add_services(self, ref, codes):
+        """The services its times owe (his 11/12, the media sets) put on the card that is open, on its Services tab: New, the
+        code, Tab, each read back as a Service Id starting with it (SUN goes on as SUN/BANK HOL). Not saved here - the
+        card's own Save follows. Returns the codes added."""
+        els = self.card_tab("Services")
+        have = service_ids(els)
+        todo = [c for c in codes if not any(h.startswith(c) for h in have)]
+        for code in todo:
+            new = ctms_lines.button(els, ctms_lines.CARD, "New")
+            if new is None:
+                raise Stop(f"{ref}: the Services tab's New couldn't be found. The card was left unsaved and nothing was booked.")
+            self.run([{"action": "click", "screen": ctms_lines.point(new), "after": 0.8},
+                      {"action": "type", "text": code, "after": 0.3}, _key("tab", 0.8)])
+            els = self.look(card=True)
+            if not any(h.startswith(code) for h in service_ids(els)):
+                raise Stop(f"{ref}: {code} didn't take on the Services tab. The card was left unsaved and nothing was booked.")
+        if todo:
+            self.said.append(f"{ref}: {', '.join(todo)} put on")
+        return todo
+
     def prepare_line(self, ref, want=None):
         """One line made ready to book on its own card, opened once: the checks (Order Items' product, the quantity), the
         delivery type when the date makes it more urgent, one Save, Close. Returns whether anything was changed."""
@@ -1143,6 +1182,12 @@ class Booking:
         except Stop:
             self.close_card(saved=False)
             raise
+        if getattr(self, "services", None) and not self.dry:
+            try:
+                changed = bool(self.add_services(ref, self.services)) or changed
+            except Stop:
+                self.close_card(saved=False)
+                raise
         if typ and not self.dry:
             try:
                 self.set_type(ref, typ)
@@ -1872,12 +1917,13 @@ class Booking:
             self.said.append(str(e))
 
     def book(self, orders, date, carrier, trailer, haulage, vehicles, qty=None, region=None, strategy=None, known=None,
-             loads=None):
+             loads=None, services=None):
         """The whole booking. self.trips says what was made, however it ended. known: the copies and re-uploads of these
         orders the home PC's ledger knows of (made there, or cleared by him) - any other is never booked. loads: a load
         a vehicle ([{"qty", "trailer"}], his 10 + 20 of 27/11) for one line going on several - it is split, each part set
         to its load and booked on its own trailer, never halved and all on one."""
         plan = load_plan(loads, vehicles)
+        self.services = [str(c).upper() for c in services or [] if str(c).upper() in SERVICE_CODES]
         self.of = max(1, int(vehicles or 1))
         self.start()
         self.set_filters(region, strategy)

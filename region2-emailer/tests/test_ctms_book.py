@@ -1822,3 +1822,15 @@ def test_the_parts_of_a_split_are_read_off_the_well_whatever_ctms_numbered_them(
         raise AssertionError("should have stopped")
     except B.Stop as e:
         assert "shows 2 of its lines" in str(e) and "Nothing was booked" in str(e)
+
+
+def test_service_ids_reads_the_cards_services_tab():
+    import ctms_book as B
+    els = [{"r": "internal frame", "nm": "Order details for 1", "lv": 0, "at": [0, 0, 900, 700]},
+           {"r": "push button", "nm": "Service Id", "lv": 1, "at": [100, 200, 80, 20]},
+           {"r": "text", "v": "NIGHT", "lv": 1, "at": [102, 230, 76, 20]},
+           {"r": "text", "v": "SUN/BANK HOL", "lv": 1, "at": [102, 252, 76, 20]},
+           {"r": "text", "v": "NIGHT WORK", "lv": 1, "at": [200, 230, 76, 20]},     # the Name column, not an Id
+           {"r": "text", "v": "", "lv": 1, "at": [102, 274, 76, 20]}]
+    assert B.service_ids(els) == ["NIGHT", "SUN/BANK HOL"]
+    assert B.SERVICE_CODES == ("NIGHT", "SAT", "SUN")

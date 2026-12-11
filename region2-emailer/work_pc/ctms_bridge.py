@@ -117,7 +117,8 @@ CRASH = os.path.join(HERE, "ctms_bridge_crash.txt")     # the last thing that st
 OUTDIR = os.path.join(HERE, "ctms_capture")
 # 3 (27/11): Book takes a load a vehicle ("loads") - the home PC sends them only to a bridge on 3 or later, since an older
 # one would drop them and halve the line
-VERSION = "3"
+# 4 (11/12): Book puts on the services a line's times owe ("services": NIGHT / SAT / SUN) on the card it opens anyway
+VERSION = "4"
 DEFAULT_DESK = "https://dhlbutbetter.up.railway.app"
 # The toolkit's single-instance locks run 8785-8791; the bridge takes the next
 # one, so it can share the machine with the engine once the work PC runs it.
@@ -1193,7 +1194,8 @@ class Bridge:
                      region=str(cmd.get("region") or "").strip() or None,
                      strategy=str(cmd.get("strategy") or "").strip() or None,
                      known=[str(x) for x in cmd.get("known") or []],
-                     loads=cmd.get("loads") if isinstance(cmd.get("loads"), list) else None)
+                     loads=cmd.get("loads") if isinstance(cmd.get("loads"), list) else None,
+                     services=cmd.get("services") if isinstance(cmd.get("services"), list) else None)
         except Exception as e:
             stopped = str(e) if isinstance(e, (ctms_drive.Refused, ctms_drive.NeedsCommit, RuntimeError)) else friendly(e)
             pressed = stopped if isinstance(e, ctms_book.StopPressed) else ""

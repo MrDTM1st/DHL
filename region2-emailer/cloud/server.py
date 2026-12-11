@@ -592,6 +592,10 @@ def _ctms_args(action, data):
         out["dry"] = bool(data.get("dry"))
         num("haulage", 0, 100000)
         num("vehicles", 1, 20, int)
+        # the services a line's times owe, put on by Book on the card it opens anyway (his 11/12, the media sets)
+        svc = [str(x).upper() for x in (data.get("services") if isinstance(data.get("services"), list) else [])[:3]]
+        if svc and all(x in ("NIGHT", "SAT", "SUN") for x in svc):
+            out["services"] = svc
         # the well's filters Book puts on before it looks (his 09/11, again 16/11): the delivery end's region and the
         # order's strategy when known. Dropped here until 16/11, so Book looked through whatever filters were on
         reg = str(data.get("region") or "").strip().upper()

@@ -143,7 +143,7 @@ def job_for(row, week):
            "week": week}
     return {"record": row["ref"], "record_copy": rec, "orders": [row["ref"]], "date": row["date"], "carrier": CARRIER,
             "haulier": HAULIER, "trailer": TRAILER, "vehicles": 1, "region": REGION, "strategy": STRATEGY,
-            "haulage": row["price"], "emails": "none"}
+            "haulage": row["price"], "emails": "none", "services": list(row["services"])}
 
 
 def pass_text(booked, greet=""):
@@ -284,7 +284,9 @@ def _filters(C, weight):
     eq = [e for e in s.children(s.frame(F.PANEL)) if e.get("r") == "radio button" and e.get("nm") == "="]
     if eq and "checked" not in (eq[0].get("st") or []):
         C.act([C.click(eq[0], after=0.3)], "Weight =")
-    C.act(C.fill(box, weight) + [C.key("tab", after=0.3)], f"Weight {weight or 'cleared'}")
+    typing = C.fill(box, weight) if weight else [C.click(box, after=0.3), C.key("home", after=0.05),
+                                                  C.key("shift+end", after=0.05), C.key("delete", after=0.2)]
+    C.act(typing + [C.key("tab", after=0.3)], f"Weight {weight or 'cleared'}")
     s = C.read()
     got = F.value((F.boxes(s.els, F.PANEL) or {}).get("Weight") or {})
     if str(got).strip() != weight:
@@ -402,6 +404,18 @@ def send_site(src, booked, send=True):
 
 
 # ---------- the run ----------
+SERVICES_FROM = 4                  # the bridge version whose Book puts a line's services on (11/12)
+
+
+def _bridge_version(R):
+    try:
+        code, st = R.http("GET", "/api/ctms/status")
+        v = str(((st or {}).get("state") or {}).get("version") or "").strip()
+        return int(v) if code == 200 and v.isdigit() else 0
+    except Exception:
+        return 0
+
+
 def _client():
     import book_run
     return book_run._client()
@@ -445,19 +459,25 @@ def run(mode="plan", run_id=None, R=None):
         out["said"] += " " + " ".join(x for x in [clear_weight()] if x)
         return out
     import book_run
+    # the services go on inside Book, on the card it opens anyway (bridge 4, 11/12: about 50 s a run saved); an older
+    # bridge would drop them, so it gets them the slow way first
+    in_book = book_run.bridge_takes_loads(R) and _bridge_version(R) >= SERVICES_FROM
     booked = []
     for i, r in enumerate(rows):
         if r["problem"]:
             _post(R, "/api/ctms/book/progress", {"run": run_id, "i": i, "state": "skipped", "said": r["problem"]})
             continue
         _post(R, "/api/ctms/book/progress", {"run": run_id, "i": i, "state": "running"})
-        ok, how = add_services(r["ref"], r["services"])
+        ok, how = (True, "") if in_book else add_services(r["ref"], r["services"])
         if not ok:
             _post(R, "/api/ctms/book/progress", {"run": run_id, "i": i, "state": "not booked",
                                                  "said": f"services didn't go on: {how}"})
             said.append(f"Stopped at {r['ref']}: its services didn't go on ({how}). Nothing booked for it.")
             break
-        res = book_run.book(job_for(r, week), R=R)
+        job = job_for(r, week)
+        if not in_book:
+            job.pop("services", None)
+        res = book_run.book(job, R=R)
         acc = [t for t in res.get("trips") or [] if t.get("status") == "ACCEPTED"]
         total = acc[0].get("total") if acc else None
         right = bool(acc) and total not in (None, "") and abs(float(total) - float(r["price"])) < 0.005

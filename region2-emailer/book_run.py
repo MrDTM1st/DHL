@@ -1386,6 +1386,8 @@ def book(job, R=None, now=None):
         args["haulage"] = float(job["haulage"])
     if job.get("loads"):
         args["loads"] = job["loads"]
+    if job.get("services"):
+        args["services"] = list(job["services"])
     rec = record_of(job.get("record")) or job.get("record_copy") or {}     # a record already off the map, carried
     try:                               # the copies the ledger knows of: Book books no other (his 26/11)
         import order_ledger
