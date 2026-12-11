@@ -247,7 +247,8 @@ def test_the_row_is_found_from_column_bs_end_whatever_row_the_view_was_left_on(t
     assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
     (n1, box), (n2, address), (n3, row) = R.batches[:3]
     assert n1 == "tracker-name-box" and [s for s in box if s["action"] == "click"] == [{"action": "click", "px": B.NAME_BOX}] * 2
-    assert [s["key"] for s in box if s["action"] == "key"] == ["ctrl+a"] and not any(s["action"] == "type" for s in box)
+    # its text selected with Home, Shift+End: Excel Online takes Ctrl+A as the whole sheet (11/12)
+    assert [s["key"] for s in box if s["action"] == "key"] == ["home", "shift+end"] and not any(s["action"] == "type" for s in box)
     assert n2 == "tracker-address" and [s.get("text") for s in address if s["action"] != "wait"] == [B.SHEET_END]
     assert n3 == "tracker-row" and [s["key"] for s in row if s["action"] == "key"] == ["enter", "ctrl+up", "down"]
 
@@ -279,6 +280,17 @@ def test_the_name_box_is_told_from_a_cell_by_what_changed_on_the_picture():
         assert not B.in_name_box(before, _sheet(size=size, formula=B.SHEET_END))             # a cell took it
         assert not B.in_name_box(before, _sheet(size=size, name=B.SHEET_END, formula="x"))   # both: never entered
         assert not B.in_name_box(before, _sheet(size=size))                                   # neither
+
+
+def test_eight_half_typed_rows_of_a_colleagues_are_stepped_over_too(tmp_path):
+    # 11/12: eight rows a colleague had started under the last manifest (carrier, cost, name and Y, no manifest yet)
+    sheets = [_sheet(filled="CDEG")] + [_sheet(filled="CDEG", above=False) for _ in range(7)] + [_sheet(above=False)]
+    R = _Walk(str(tmp_path), sheets)
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+    assert [n for n, _ in R.batches].count("tracker-row") == 9
+    R = _Walk(str(tmp_path), [_sheet(filled="CDE")] + [_sheet(filled="CDE", above=False) for _ in range(B.HALF_TYPED + 1)])
+    n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
+    assert n == 0 and R.pasted == [] and why == "no empty row where one should be"      # never pasted over one
 
 
 def test_a_colleagues_half_typed_rows_under_the_last_manifest_are_stepped_over(tmp_path):

@@ -1922,7 +1922,21 @@ class Booking:
             if left:
                 self.refresh_well()        # the well isn't live: what the trip took has to go from it first
             for ref in left:
-                self.row_menu(self.on_screen(ref), "wm-apply-trip")
+                try:
+                    row = self.on_screen(ref)
+                except StopPressed:
+                    raise
+                except Stop:
+                    # gone from the well: the trip may have taken it after all - 11/12 (an order of two lines for one artic):
+                    # both went on the new trip, Planned Orders' first look showed the first alone, and the hunt for the
+                    # second in the well stopped a right trip PLANNED, so its DigiHaul row and site email never went.
+                    # Only a line on neither the trip nor the well stops it.
+                    if ref in self.planned():
+                        done["lines"].append(ref)
+                        done["took"] += 1
+                        continue
+                    raise
+                self.row_menu(row, "wm-apply-trip")
                 self.run([{"action": "settle", "quiet": 0.4, "timeout": 15}, _click(PLANNING_SAVE, after=0.8)])
                 self.look()
                 done["lines"].append(ref)

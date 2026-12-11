@@ -100,6 +100,8 @@ class FakeCtms:
         self.statuses = []              # (manifest, status) as each Set Status took
         self.finance_gone = False       # True: no Finance tab to be had once a trip is ACCEPTED
         self.planned_refused = False    # True: Set Status's Planned can't be found
+        self.panel_short = 0            # Planned Orders' first so many looks show the trip's first line alone (live 11/12)
+        self.vanish = []                # lines that go from the well as the trip is made, onto no trip of ours
 
     # -- what the Access Bridge hands over
     def upto(self):
@@ -576,6 +578,8 @@ class FakeCtms:
             self.types = {"find": "%", "rows": list(self.type_list)}
         elif px == B.ORDERS_BUTTON and self.planning_tab in (None, "Stops"):    # only the Stops tab has it
             self.panel = list(self.trip_lines.get(self.selected) or [""])
+            if self.panel_short:
+                self.panel, self.panel_short = self.panel[:1], self.panel_short - 1
         elif px == B.PLANNING_SAVE:
             self.saved += 1
             self.status_line = ""
@@ -602,7 +606,7 @@ class FakeCtms:
         self.payments[man] = [["Trip Haul Ma", float(self.cost)]] + (
             [list(x) for x in self.extras] if self.extras_on == "create" else [])
         self.trip_lines[man] = list(self.creating)
-        self.well = [r for r in self.well if r["cust_ref"] not in self.creating]
+        self.well = [r for r in self.well if r["cust_ref"] not in self.creating and r["cust_ref"] not in self.vanish]
         self.selection = []
         self.status_line = f"Order 11351960 scheduled on trip: {self.sched} / {man}"
 
@@ -1201,6 +1205,32 @@ def test_lines_ctms_wouldnt_take_from_the_selection_go_on_by_apply_to_trip():
     assert sorted(ctms.trip_lines["MAN-01000100"]) == _lines(3)
     assert sum(1 for s in ctms.steps if s.get("name") == "wm-apply-trip") == 2
     assert job.trips[0]["took"] == 1 and job.trips[0]["status"] == "ACCEPTED"
+
+
+def test_a_line_the_trip_took_that_planned_orders_missed_at_first_isnt_hunted_in_the_well():
+    # 11/12 (an order of two lines for one artic): CTMS put both lines on the new trip, Planned Orders' first look showed
+    # the first alone, and the well was searched for the second - gone, so "went from the order well" stopped a right
+    # trip PLANNED (no DigiHaul row, no site email). A line gone from the well is now looked for on the trip again.
+    ctms = FakeCtms([_row(r) for r in _lines(2)])
+    ctms.panel_short = 1
+    job = _book(ctms)
+    assert sorted(ctms.trip_lines["MAN-01000100"]) == _lines(2) and job.trips[0]["status"] == "ACCEPTED"
+    assert not any(s.get("name") == "wm-apply-trip" for s in ctms.steps) and job.trips[0]["took"] == 2
+
+
+def test_a_line_on_neither_the_trip_nor_the_well_still_stops_it_planned():
+    ctms = FakeCtms([_row(r) for r in _lines(2)])
+    ctms.honours_selecting = False      # the trip takes one line alone (the row last clicked)...
+    ctms.vanish = _lines(2)             # ...and the other goes from the well, onto no trip of ours
+    job = _job(ctms)
+    try:
+        job.book(["9100001"], "06/11/2026", "DHL_NOC", "NR_ARTIC_FL", None, 1)
+        raise AssertionError("it went on")
+    except B.Stop as e:
+        took = ctms.trip_lines["MAN-01000100"]
+        other = next(r for r in _lines(2) if r not in took)
+        assert len(took) == 1 and f"{other} went from the order well" in str(e)
+    assert ctms.tree["MAN-01000100"] == "PLANNED"
 
 
 def test_lines_a_page_apart_are_picked_up_by_apply_to_trip():

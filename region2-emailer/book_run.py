@@ -67,6 +67,7 @@ G_MIDDLE = 280                     # G's Y or N, in the middle of the column, is
 SCROLLBAR, SHEET_FOOT = 20, 83     # what the page keeps on its right and under the rows, whatever the window's size (03-04/11)
 NAME_BOX = [80, 250]               # Excel's Name Box, over column A's heading (seen 23/11)
 SHEET_END = "B1048576"             # column B's last row: Ctrl+Up from it stops on the last manifest, wherever the view was
+HALF_TYPED = 30                    # colleagues' rows with no manifest yet, stepped over under the last one (11/12: 8 of them)
 # What the keys typed for the Name Box changed, on the pictures before and after (the same at 1910 x 915 and 1709 x 1275):
 # the Name Box's own text, and the formula bar with its X, tick and fx - which change only when a CELL is being typed in
 NAME_AT = (12, 240, 140, 262)
@@ -533,9 +534,14 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
             # The Name Box clicked twice - after Edge switches tabs the first click only gives the page the keys - and
             # the address typed, NOT entered, until the pictures before and after show it went into the Name Box. In a
             # cell (24/11: over a colleague's manifest) it is thrown away with Escape, and nothing more is done.
+            # Its text is selected with Home, Shift+End - never Ctrl+A: Excel Online takes Ctrl+A as "the whole sheet",
+            # the address then goes into a cell, the check below throws it away and no row goes on (his 11/12: "you can't
+            # put the orders on the tracker ... without me telling you again"). Home, Shift+End is how the rows went on by
+            # hand on 04/12 and 11/12.
             if _quiet(R.send_batch, "tracker-name-box", [{"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.6},
                                                          {"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.4},
-                                                         {"action": "key", "key": "ctrl+a"}, {"action": "wait", "seconds": 0.3}]):
+                                                         {"action": "key", "key": "home"},
+                                                         {"action": "key", "key": "shift+end"}, {"action": "wait", "seconds": 0.3}]):
                 return done, "the tracker didn't take the clicks"
             before = Image.open(latest).convert("RGB")
             typed = _quiet(R.send_batch, "tracker-address", [{"action": "type", "text": SHEET_END},
@@ -550,7 +556,7 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
                      {"action": "key", "key": "ctrl+up"}, {"action": "wait", "seconds": 0.9},
                      {"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.9}]
             past = False                   # stepped over a colleague's half-typed row: no manifest above is then expected
-            for _ in range(4):
+            for _ in range(HALF_TYPED + 1):
                 if _quiet(R.send_batch, "tracker-row", steps):
                     return done, "the tracker didn't take the keys"
                 state = row_state(Image.open(latest).convert("RGB"))
