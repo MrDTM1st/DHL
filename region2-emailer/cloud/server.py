@@ -333,7 +333,7 @@ _ASK_NOTE_ORDER = re.compile(r"[A-Za-z0-9/_\-]{1,40}")
 TEAMS_GROUPS = ("DigiHaul - Network Rail Planning",)
 _TEAMS_CHAT_ID = re.compile(r"19:[0-9a-f]{32}@thread\.v2")
 _TOOLKIT_GATED = frozenset(("/api/ctms/import", "/api/ctms/check", "/api/ctms/teams", "/api/ctms/todo/answer",
-                            "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch",
+                            "/api/ctms/todo/dismiss", "/api/ctms/todo/run", "/api/ctms/book", "/api/ctms/book_batch", "/api/ctms/media_sets",
                             "/api/ctms/rejection", "/api/ctms/rail", "/api/mail/command", "/api/mail/approve"))
 
 
@@ -699,6 +699,7 @@ _TODO_RUN_MAX = 12          # items in one Run - ~1-2 min each on the work PC
 _RAIL_RUN_MINUTES = 15     # the one-click rail export: Look mum, no hands on for this long at most (~3 min a run)
 _RAIL_SEND_MINUTES = 10    # ... then the plans built and emailed (the card's one go): another rail run waits this long
 _BOOK_RUN_MINUTES = 25       # the longest a Book runs: the to-do's update first, a few vehicles, the row, the email
+_MEDIA_SETS_MINUTES = 90   # a week of media sets: ~16 runs at ~2-3 min each, the services first
 _BOOK_BATCH_MAX = 12         # bookings one Book approved takes: a morning's ready orders
 _REJECTION_RUN_MINUTES = 3   # a rejection form's share of a Send run: Look mum, no hands on for that a form (~40 s)
 _ASSIST_CTMS_MINUTES = 15    # Deal with it's background Claude: Look mum, no hands on for this long at most
@@ -2622,6 +2623,53 @@ class Handler(BaseHTTPRequestHandler):
                     _ctms_cv.notify_all()
                     out = (200, {"ok": True, "run": rid, "agent": _agent_online()})
             return self._json(*out)
+        if path == "/api/ctms/media_sets":
+            # the CTMS page's Media sets card (his 11/12: "code it onto the dashboard"): 'plan' reads the well on
+            # Weight = 50 against Parcel Pass's prices, 'book' books them all (media_sets_book.py). His press is the go-ahead
+            # for this run; Look mum, no hands on for it, back as it was when it ends. Rows arrive from the home PC
+            if not self._is_dash():
+                return self._json(401, {"error": "auth"})
+            mode = "book" if data.get("mode") == "book" else "plan"
+            with _lock:
+                if _ctms_going_locked("book_run"):
+                    out = (409, {"error": "A booking is going already - wait for it to end."})
+                elif _ctms_going_locked("todo_run") or _ctms_going_locked("rail_run"):
+                    out = (409, {"error": "A CTMS run is going - book when it's done."})
+                elif _ctms["state"].get("control") is False:
+                    out = (409, {"error": "The work PC is set to look only - run python ctms_bridge.py "
+                                          "--allow-control on it to let it book."})
+                else:
+                    _ctms["next_id"] += 1
+                    rid = _ctms["next_id"]
+                    before = _ctms["control_until"]
+                    until = max(before, time.time() + (_MEDIA_SETS_MINUTES if mode == "book" else 10) * 60)
+                    _ctms["control_until"], _ctms["armed_for"] = until, None
+                    _ctms["book_run"] = {"id": rid, "batch": True, "media": True, "mode": mode, "record": "",
+                                         "dry": mode != "book", "orders": [], "carrier": "media sets", "before": before,
+                                         "until": until, "state": "running", "at": datetime.now().strftime("%H:%M"),
+                                         "said": "", "jobs": []}
+                    _ctms_note_locked(f"Look mum, no hands mode switched on to {'book' if mode == 'book' else 'look at'} "
+                                      "the week's media sets - back as it was when it ends.")
+                    _queue.append({"action": "media_sets", "mode": mode, "run": rid, "queued_at": time.time()})
+                    _ctms_cv.notify_all()
+                    out = (200, {"ok": True, "run": rid, "agent": _agent_online()})
+            return self._json(*out)
+        if path == "/api/ctms/media_sets/plan":
+            # the home PC's table for a media sets run: one row per run in the well, what it will be booked at
+            if not self._is_agent():
+                return self._json(401, {"error": "auth"})
+            with _lock:
+                run = _ctms["book_run"]
+                if run and run.get("media") and run["id"] == data.get("run"):
+                    run["week"] = data.get("week")
+                    run["jobs"] = [{"orders": [str(r.get("ref") or "")[:30]], "carrier": "PASS_DH",
+                                    "from_post": str(r.get("from_post") or "")[:10], "price": r.get("price"),
+                                    "services": [str(x)[:8] for x in (r.get("services") or [])[:4]],
+                                    "problem": str(r.get("problem") or "")[:120],
+                                    "state": "skipped" if r.get("problem") else "waiting", "said": ""}
+                                   for r in (data.get("rows") or [])[:40] if isinstance(r, dict)]
+                    run["orders"] = [j["orders"][0] for j in run["jobs"]]
+            return self._json(200, {"ok": True})
         if path == "/api/ctms/book/progress":
             # the home PC says how one booking of an approved batch went, as it goes
             if not self._is_agent():

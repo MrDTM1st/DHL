@@ -1485,6 +1485,11 @@ def book(job, R=None, now=None):
         if len(t.get("lines") or []) > 1:
             said.append(f"{t['manifest']} has {len(t['lines'])} lines: {t.get('took', 1)} went on from selecting them in one go"
                         + (f", the other {len(t['lines']) - t.get('took', 1)} by Apply to Trip." if t.get("took", 1) < len(t["lines"]) else "."))
+    if job.get("emails") == "none":
+        # a run that sends its own one email for the lot (media_sets_book.py, his 11/12): nothing per order, nothing to
+        # file or take off a map it was never on
+        for step in ("pass_email", "site_email", "filed", "off_map"):
+            J.by_hand(k, step)
     said += follow(k, R, now)
     import pickup_split
     split_rec = record_of(job.get("record")) or {"orders": orders}

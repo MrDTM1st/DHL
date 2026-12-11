@@ -204,6 +204,18 @@ export async function ctmsBookBatch(jobs) {
   return d;
 }
 
+// Media sets (his 11/12): 'plan' reads the well on Weight = 50 and Parcel Pass's prices; 'book' books them all
+export async function ctmsMediaSets(mode) {
+  const r = await req('/api/ctms/media_sets', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode }),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || 'HTTP ' + r.status);
+  return d;
+}
+
 // The brief's Send in Teams for DHL NOC (his ask 01/11): the message sent in the work PC's Teams, to someone on the
 // home PC's NOC list only. Look mum, no hands is switched on for this one message when it is off.
 export async function ctmsTeams(email, text, dry = false, orders = [], haulier = '') {

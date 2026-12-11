@@ -1502,7 +1502,7 @@ def _toolkit():
 # the dashboard follows these as runs of its own: told the run is over, or its card says "running" till its time is up
 _RUN_ENDS = {"ctms_todo_run": "/api/ctms/todo/ran", "ctms_book": "/api/ctms/book/ran",
              "ctms_book_batch": "/api/ctms/book/ran", "rejection_run": "/api/ctms/rejection/ran",
-             "ctms_rail": "/api/ctms/rail/ran"}
+             "ctms_rail": "/api/ctms/rail/ran", "media_sets": "/api/ctms/book/ran"}
 
 
 def _toolkit_command(cmd):
@@ -2334,6 +2334,34 @@ def main():
                 push_panel()
                 push_tracker()
                 report("done" if res["ok"] else "error", "Book: " + res["said"], tail(out, 12))
+            elif action == "media_sets":
+                # the CTMS page's Media sets card (his 11/12): the week's media sets read off the well on Weight = 50
+                # against Parcel Pass's prices ('plan'), or booked one after another with their services and one email
+                # each to Parcel Pass and the requester at the end ('book') - media_sets_book.py
+                mode = "book" if cmd.get("mode") == "book" else "plan"
+                report("running", ("Booking" if mode == "book" else "Looking at") + " this week's media sets on the work PC…")
+                try:
+                    out = run(["media_sets_book.py", mode, "--run", str(cmd.get("run") or "")], timeout=5400)
+                except subprocess.TimeoutExpired:
+                    out = ""
+                res = None
+                for line in reversed(out.splitlines()):
+                    if line.startswith("{"):
+                        try:
+                            res = json.loads(line)
+                        except ValueError:
+                            pass
+                        break
+                if res is None:
+                    res = {"ok": False, "said": "The media sets run did not finish - look at CTMS before pressing it again.",
+                           "trips": []}
+                try:
+                    _req("/api/ctms/book/ran", {"run": cmd.get("run"), "ok": res.get("ok"), "said": res.get("said"),
+                                                "trips": res.get("trips") or [], "seconds": res.get("seconds")})
+                except Exception:
+                    pass
+                push_panel()
+                report("done" if res.get("ok") else "error", "Media sets: " + str(res.get("said") or ""), tail(out, 12))
             elif action == "ctms_book_batch":
                 # Book approved: the orders he ticked, each booked in turn on the work PC through the booking journal,
                 # stopping at the first that leaves CTMS needing a look (book_run.py batch). The dashboard switched Look

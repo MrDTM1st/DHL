@@ -4,6 +4,7 @@ import * as api from '../api.js';
 import { SetupPanel } from '../components/WorkPcSetup.jsx';
 import RejectionList from '../components/RejectionsCard.jsx';
 import CtmsQueueCard from '../components/CtmsQueueCard.jsx';
+import MediaSetsCard from '../components/MediaSetsCard.jsx';
 
 // The CTMS page: CTMS as the work PC's bridge (work_pc/ctms_bridge.py) sees
 // it, and "Look mum, no hands" - the switch that lets the haulage desk run it.
@@ -439,6 +440,7 @@ export default function CtmsPage({ onAuthFail, pushToast, todo = [], plan = [], 
           <div className="ctms-todo-desk">
             <CtmsQueueCard data={queue} onCommand={onCommand} />
             {todoCard}{rejectCard}
+            <MediaSetsCard run={st && st.book_run} onAuthFail={onAuthFail} pushToast={pushToast} />
           </div>
         </div>
 

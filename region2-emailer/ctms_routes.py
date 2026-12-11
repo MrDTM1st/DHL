@@ -2721,7 +2721,7 @@ def r_order_services(a):
     t, s = tab("Services", name, s)
     have = service_rows(s, t)
     ids = [x["id"] for x in have]
-    todo_add = [c for c in adds if c not in ids]
+    todo_add = [c for c in adds if not any(i.upper().startswith(c) for i in ids)]   # SUN is on as 'SUN/BANK HOL'
     todo_rm = [c for c in removes if c in ids]
     print(f"{a.ref} ({row.get('status')}) has: {', '.join(ids) or 'no services'}")
     if not todo_add and not todo_rm:
@@ -2747,7 +2747,7 @@ def r_order_services(a):
         act([click(new, after=1.0), typed(code, after=0.3), key("tab", after=1.0)], f"add {code}")
         s = read()
         t = next(e for e in s.children(s.frame(name)) if e.get("r") == "page tab" and clean(e.get("nm")) == "Services")
-        line = next((x for x in service_rows(s, t) if x["id"] == code), None)
+        line = next((x for x in service_rows(s, t) if x["id"].upper().startswith(code)), None)
         if line is None:
             raise Fail(f"{code} didn't take in the Services list - not saved, the order left open for a look")
         grid_qty = [e for e in s.children(t) if e.get("r") == "text" and on_screen(e)
@@ -2758,8 +2758,9 @@ def r_order_services(a):
     s = read()
     t = next(e for e in s.children(s.frame(name)) if e.get("r") == "page tab" and clean(e.get("nm")) == "Services")
     now = [x["id"] for x in service_rows(s, t)]
-    want = [c for c in ids if c not in todo_rm] + todo_add
-    if sorted(now) != sorted(want):
+    want = [c for c in ids if c not in todo_rm]
+    if sorted(c for c in now if c in want) != sorted(want) or len(now) != len(want) + len(todo_add) \
+            or not all(any(i.upper().startswith(c) for i in now) for c in todo_add):
         raise Fail(f"the Services list reads {now}, not {want} - not saved, the order left open for a look")
     act([click(own_button(s, s.frame(name), "Save", "the order's Save"), after=2.0)],
         "order Save")
