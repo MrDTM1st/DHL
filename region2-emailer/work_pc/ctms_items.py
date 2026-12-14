@@ -58,6 +58,7 @@ COLLECT_Y, DELIVER_Y = 357, 380
 SERVICE_NEW, SERVICE_DELETE = (378, 648), (734, 648)
 SERVICE_ROW_X, SERVICE_ROW_Y = 174, 295    # the grid's first row; each next one 23 px lower
 DISCARD_WORDS = "discard your changes"
+SAVE_WORDS = "save the changes"     # Forms' own "Do you want to save the changes you have made?" (Yes / No / Cancel)
 ANCHOR = {"action": "anchor", "window": True}
 NOT_READ = ("Planning", "OPOKUD")  # the windows behind: nothing here is read off them, and they're most of a read's time
 WINDOW = re.compile(r"\s*(\d{2}/\d{2}/\d{2})\s+(\d{1,2}:\d{2})\s*-\s*(?:(\d{2}/\d{2}/\d{2})\s+)?(\d{1,2}:\d{2})\s*")
@@ -452,7 +453,8 @@ class Items:
         return False
 
     def finish(self):
-        """The run's end: Order Summary and its card closed, Planning as it was."""
+        """The run's end: Order Summary and its card closed, Planning as it was. Forms' "Do you want to save the
+        changes you have made?" on the way out is answered No when this run typed something (no_save)."""
         self.run([{"action": "anchor"}, ANCHOR])
         try:
             self.look()                       # the app's card can be up away from where Edge's sat (10/11)
@@ -461,6 +463,24 @@ class Items:
         if self.seen("os-card", ctms_orders.CARD_BOX) or ctms_orders.card_up(self.els):
             self.run(ctms_orders.card_close_at(self.els))
         self.run(ctms_orders.close_summary(self.t))
+        self.no_save()
+
+    def no_save(self):
+        """Forms' "Do you want to save the changes you have made?" answered No. A run saves only with the card's own
+        Save, so whatever is still unsaved when Order Summary closes is a dry run's typing, or a stopped run's (14/12: a
+        dry run left that question up as it closed Order Summary, and the next three items stopped behind it, "CTMS
+        did not answer"). Only when this run typed something - otherwise it isn't ours to throw away, and it is left up
+        for a look. True if it was answered."""
+        if not any(st[0] == "typed" for st in self.stages):
+            return False                  # nothing typed by this run: no question of its own to answer, no look needed
+        try:
+            asked = question(self.look())
+        except Exception:
+            return False
+        if not asked or SAVE_WORDS not in asked[0].lower() or not asked[1].get("no"):
+            return False
+        self.press(asked[1]["no"])
+        return True
 
     # -- the items
     def do(self, item, dry=False):

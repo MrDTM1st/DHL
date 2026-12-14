@@ -46,6 +46,11 @@ class FakeOrder:
         self.found = True
         self.discarded = 0
         self.once_saved = None          # (ready, deliver_by) Order Summary shows after the save
+        # Order Summary itself (14/12): a card thrown away can leave its typing in the form, and Order Summary's Close
+        # then asks Forms' "Do you want to save the changes you have made?" (Yes / No / Cancel)
+        self.summary_keeps_typing = False
+        self.summary_dirty = self.save_ask = False
+        self.summary_open, self.summary_saved = True, 0
 
     # -- what the Access Bridge hands over
     def read(self):
@@ -66,6 +71,13 @@ class FakeOrder:
                 rows = self.have + [""] * (I.SERVICE_ROWS - len(self.have))
                 els += [{"r": "push button", "nm": "Charge Revenue", "lv": 3}]
                 els += [{"r": "text", "nm": "", "v": v, "lv": 3, "at": [100, 400, 50, 20]} for v in rows]
+        if self.save_ask:               # Forms' own question, as it came 14/12
+            els += [{"r": "internal frame", "nm": "Forms", "lv": 1},
+                    {"r": "option pane", "nm": "", "lv": 2, "at": [731, 466, 443, 165]},
+                    {"r": "label", "nm": "Do you want to save the changes you have made?", "lv": 3, "at": [836, 520, 330, 24]},
+                    {"r": "push button", "nm": "Yes", "lv": 3, "at": [867, 590, 96, 31]},
+                    {"r": "push button", "nm": "No", "lv": 3, "at": [967, 590, 94, 31]},
+                    {"r": "push button", "nm": "Cancel", "lv": 3, "at": [1065, 590, 95, 31]}]
         if self.asked:                  # as CTMS hands it over (02/11): a window inside the one that asked
             els += [{"r": "internal frame", "nm": f"Orders {self.asked}", "lv": 1},
                     {"r": "option pane", "nm": self.asked, "lv": 2, "at": [771, 473, 357, 135]},
@@ -122,15 +134,29 @@ class FakeOrder:
             raise RuntimeError("'od-discard' is not on the screen")
         if name == "schedule-ask":
             raise RuntimeError("'schedule-ask' is not on the screen")
+        if name == "os-close":
+            if self.summary_dirty:
+                self.save_ask = True
+            else:
+                self.summary_open = False
 
     def click(self, s):
         px, sc = tuple(s.get("px") or ()), s.get("screen")
         if sc:
+            if self.save_ask:
+                self.save_ask = False
+                if sc[0] < 966:                 # Yes
+                    self.summary_saved += 1
+                    self.summary_dirty, self.summary_open = False, False
+                elif sc[0] < 1064:              # No
+                    self.summary_dirty, self.summary_open = False, False
+                return
             if self.asked:
                 if sc[0] < 1029:                # OK
                     if "discard" in self.asked:
                         self.discarded += 1
                         self.open_card, self.dirty = False, False
+                        self.summary_dirty = self.summary_dirty or self.summary_keeps_typing
                 self.asked = ""
                 return
             if SI_AT[0] <= sc[0] <= SI_AT[0] + SI_AT[2] and SI_AT[1] <= sc[1] <= SI_AT[1] + SI_AT[3]:
@@ -774,3 +800,23 @@ def test_a_price_is_never_typed_into_a_line():
 if __name__ == "__main__":
     import pytest
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_a_rehearsal_says_no_to_saving_on_its_way_out_so_the_next_item_isnt_stuck():
+    # 14/12: the rehearsal threw its card away, but Order Summary still held the typing - its Close asked Forms' "Do you
+    # want to save the changes you have made?", the question stayed up, and the next three items stopped behind it
+    o = _updated()
+    o.summary_keeps_typing = True
+    job = _items(o)
+    assert "rehearsed" in job.do({"kind": "update", "lines": [o.ref], "set": SET}, dry=True)
+    assert o.summary_dirty
+    job.finish()
+    assert not o.save_ask and not o.summary_dirty and not o.summary_open and o.summary_saved == 0 and o.saved == 0
+
+
+def test_a_save_question_this_run_had_no_hand_in_is_left_up_for_a_look():
+    o = _updated()
+    o.summary_dirty = True              # someone's own typing, before the run came
+    job = _items(o)
+    job.finish()
+    assert o.save_ask and o.summary_dirty and o.summary_saved == 0
