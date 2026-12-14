@@ -69,6 +69,12 @@ NAME_BOX = [80, 250]               # Excel's Name Box, over column A's heading (
 SHEET_END = "B1048576"             # column B's last row: Ctrl+Up from it stops on the last manifest, wherever the view was
 HALF_TYPED = 30                    # colleagues' rows with no manifest yet, stepped over under the last one (11/12: 8 of them)
 NAME_BOX_TRIES = 2                 # the Name Box tried again (after Escape) when the keys didn't reach it
+# Edge's yellow "Sign in to Microsoft 365 - your browser settings prevented automatic sign-in" bar, across the top of the
+# sheet after a browser restart (14/12): it pushes the Name Box ~50 px down, so a click at NAME_BOX lands on the bar and
+# the keys go to the selected cell. Its plain background is looked for right of its words, and it goes with its X.
+SIGNIN_BAR = (255, 250, 214)
+SIGNIN_BAR_AT = ((1200, 245), (1400, 258), (1600, 270), (1700, 250))
+SIGNIN_BAR_CLOSE = [1867, 258]
 # What the keys typed for the Name Box changed, on the pictures before and after (the same at 1910 x 915 and 1709 x 1275):
 # the Name Box's own text, and the formula bar with its X, tick and fx - which change only when a CELL is being typed in
 NAME_AT = (12, 240, 140, 262)
@@ -390,6 +396,17 @@ def _inside(span):
     return span[0] + INSET, span[1] - INSET
 
 
+def signin_bar(im):
+    """Whether Edge's yellow sign-in bar is across the top of the sheet (SIGNIN_BAR_AT, 3 of its 4 points)."""
+    def bar(px):
+        r, g, b = px[:3]
+        return r >= 250 and 244 <= g <= 254 and 200 <= b <= 228
+    try:
+        return sum(bar(im.getpixel(p)) for p in SIGNIN_BAR_AT) >= 3
+    except IndexError:                 # a picture too small to have it
+        return False
+
+
 def row_state(im):
     """Where the tracker's cursor is on a picture: None when it can't be told it is on one cell of column B; else
     {"blank": the row's yellow cells are empty, "above": the row above has a manifest}. Anything dark inside a cell
@@ -529,6 +546,16 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
     done, why = 0, ""
     latest = os.path.join(R.OUT, "latest.png")
     try:
+        # Edge's yellow sign-in bar (14/12) sits where the Name Box is clicked: it goes with its X first, or nothing is
+        # clicked on the sheet at all
+        if _quiet(R.send_batch, "tracker-look", [{"action": "wait", "seconds": 0.5}]):
+            return done, "couldn't look at the tracker"
+        if signin_bar(Image.open(latest).convert("RGB")):
+            if (_quiet(R.send_batch, "tracker-bar", [{"action": "click", "px": SIGNIN_BAR_CLOSE},
+                                                     {"action": "wait", "seconds": 1.0}])
+                    or signin_bar(Image.open(latest).convert("RGB"))):
+                return done, ("Edge's yellow \"Sign in to Microsoft 365\" bar is over the tracker and wouldn't close - "
+                              "nothing written: close it with its X, then Retry")
         for trip in trips:
             # The Name Box to column B's last row, Ctrl+Up to the last manifest, Down: wherever the sheet was left. A click
             # into the view and Ctrl+Down ran off to row 1048576 when the clicked row was the last one filled (23/11).

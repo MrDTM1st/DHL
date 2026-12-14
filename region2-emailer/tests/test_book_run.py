@@ -246,7 +246,8 @@ def test_the_row_is_found_from_column_bs_end_whatever_row_the_view_was_left_on(t
     # by hand. Now: the Name Box to B's last row, Ctrl+Up to the last manifest, Down - no Ctrl+Down at all.
     R = _Walk(str(tmp_path), [_sheet()])
     assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
-    (n1, box), (n2, address), (n3, row) = R.batches[:3]
+    assert R.batches[0][0] == "tracker-look"                     # a look for Edge's sign-in bar first (14/12)
+    (n1, box), (n2, address), (n3, row) = R.batches[1:4]
     assert n1 == "tracker-name-box" and [s for s in box if s["action"] == "click"] == [{"action": "click", "px": B.NAME_BOX}] * 2
     # its text selected with Ctrl+A once the cursor is in it (tried live 11/12: Home, Shift+End left the old address)
     assert [s["key"] for s in box if s["action"] == "key"] == ["ctrl+a"] and not any(s["action"] == "type" for s in box)
@@ -263,7 +264,7 @@ def test_an_address_that_lands_in_a_cell_is_escaped_and_never_entered(tmp_path):
         n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
         assert n == 0 and R.pasted == [] and "thrown away with Escape - nothing written" in why
         names = [name for name, _ in R.batches]
-        assert names == ["tracker-name-box", "tracker-address", "tracker-escape"] * B.NAME_BOX_TRIES   # never entered
+        assert names == ["tracker-look"] + ["tracker-name-box", "tracker-address", "tracker-escape"] * B.NAME_BOX_TRIES
         assert R.batches[-1][1][0] == {"action": "key", "key": "escape"}
         assert not any(s.get("key") == "enter" for _, steps in R.batches for s in steps)
 
@@ -275,7 +276,7 @@ def test_keys_that_missed_the_name_box_once_are_escaped_and_it_is_tried_again(tm
         R = _Walk(str(tmp_path), [_sheet()], typed_in=[first, "name"])
         assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
         names = [name for name, _ in R.batches]
-        assert names[:5] == ["tracker-name-box", "tracker-address", "tracker-escape", "tracker-name-box", "tracker-address"]
+        assert names[1:6] == ["tracker-name-box", "tracker-address", "tracker-escape", "tracker-name-box", "tracker-address"]
 
 
 def test_an_escape_that_doesnt_go_says_to_look_at_the_tracker_now(tmp_path):
@@ -583,3 +584,42 @@ def test_an_order_whose_strategy_the_toolkit_cant_tell_has_it_read_off_its_card(
     said.clear()
     assert B.order_strategy("9100001", run=run) == "Strategy 10 - Non NR" and said == ["9100001", "9100001-1-1"]
     assert B.order_strategy("9100009", run=run) == ""
+
+
+class _Bar(_Walk):
+    """Edge's yellow sign-in bar across the top of the sheet until its X is clicked (14/12)."""
+
+    def __init__(self, out, sheets, stays=False, **kw):
+        super().__init__(out, sheets, **kw)
+        self.bar, self.stays = True, stays
+
+    def send_batch(self, name, steps):
+        if any(s.get("px") == B.SIGNIN_BAR_CLOSE for s in steps) and not self.stays:
+            self.bar = False
+        got = super().send_batch(name, steps)
+        if self.bar and name in ("tracker-look", "tracker-bar"):
+            im = Image.open(os.path.join(self.OUT, "latest.png")).convert("RGB")
+            ImageDraw.Draw(im).rectangle((0, 238, im.size[0], 277), fill=B.SIGNIN_BAR)
+            im.save(os.path.join(self.OUT, "latest.png"))
+        return got
+
+
+def test_edges_yellow_sign_in_bar_is_closed_before_the_name_box_is_clicked(tmp_path):
+    # 14/12: after a browser restart Edge's "Sign in to Microsoft 365" bar pushed the Name Box down - a click where it
+    # always is hit the bar and the address went into the selected cell (Escape put it back)
+    R = _Bar(str(tmp_path), [_sheet()])
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+    assert [n for n, _ in R.batches][:3] == ["tracker-look", "tracker-bar", "tracker-name-box"]
+    assert R.batches[1][1][0] == {"action": "click", "px": B.SIGNIN_BAR_CLOSE}
+    # one that won't close: nothing clicked on the sheet, nothing typed
+    R = _Bar(str(tmp_path), [_sheet()], stays=True)
+    n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
+    assert n == 0 and R.pasted == [] and "Sign in to Microsoft 365" in why and "nothing written" in why
+    assert [n for n, _ in R.batches] == ["tracker-look", "tracker-bar"]
+
+
+def test_a_sheet_with_no_sign_in_bar_is_not_taken_for_one():
+    assert not B.signin_bar(_sheet()) and not B.signin_bar(_sheet(wide=False))
+    im = _sheet()
+    ImageDraw.Draw(im).rectangle((0, 238, im.size[0], 277), fill=B.SIGNIN_BAR)
+    assert B.signin_bar(im)
