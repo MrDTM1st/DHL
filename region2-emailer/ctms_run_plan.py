@@ -329,10 +329,14 @@ def plan_update(it, rec, found):
     # typed until they answer; their no keeps the day we offered
     nd = rec.get("nr_date") or {}
     if nd.get("kind") == "earlier" and nd.get("state") in ("to_send", "sent"):
+        # since 25/11 it's the COLLECTION that's early, the site's day being the one offered as often as not (14/12:
+        # "the site asked for X, earlier than the X we offered", the same day twice) - say that when the record has it
+        said = (f"Waiting on Network Rail: collected {nd['collect']}, before the {nd['available']} the stock is "
+                f"available from - nothing is typed until they say yes" if nd.get("collect") and nd.get("available")
+                else f"Waiting on Network Rail: the site asked for {nd.get('asked')}, earlier than the "
+                     f"{nd.get('offered')} we offered - nothing is typed until they say yes")
         return {"id": it["id"], "kind": "update", "orders": it.get("orders") or [], "what": it.get("what") or "",
-                "status": "yours", "lines": [], "set": {}, "checks": [], "nr_held": True,
-                "explain": [f"Waiting on Network Rail: the site asked for {nd.get('asked')}, earlier than the "
-                            f"{nd.get('offered')} we offered - nothing is typed until they say yes"]}
+                "status": "yours", "lines": [], "set": {}, "checks": [], "nr_held": True, "explain": [said]}
     if nd.get("kind") == "earlier" and nd.get("state") == "not_allowed":
         answers = dict(answers, date=nd.get("offered") or "")
 
@@ -631,6 +635,7 @@ def plan_update(it, rec, found):
         # Network Rail said yes to it, or he let it go without asking them
         import nr_date
         avail = nr_date._d(nr_date.available(rec)[0])
+        ok_from = nr_date._d(nr_date.collect_from(rec)[0]) or avail     # bagged ballast: the day before (his 11/12)
         nd_ = rec.get("nr_date") or {}
         allowed = (_day(nd_.get("asked")) == date and not nd_.get("superseded_by")
                    and (nd_.get("state") == "allowed" or (nd_.get("kind") == "earlier" and nd_.get("state") == "dismissed")))
@@ -640,7 +645,7 @@ def plan_update(it, rec, found):
             if not avail or allowed:
                 return False
             first = drop - timedelta(days=1 if option == "the day before" else 0)
-            return off_weekend(first, drop)[0] < avail
+            return off_weekend(first, drop)[0] < ok_from
         if not when:
             # his 65-mile rule (16/11): near enough, and the yard opens in time to get there - collected the same day
             import same_day
@@ -681,6 +686,11 @@ def plan_update(it, rec, found):
                 explain.append(f"Collected {on:%d/%m}, before the {avail:%d/%m} it is available from - "
                                + ("Network Rail said yes" if nd_.get("state") == "allowed" else "your call, no email")
                                + " (your 25/11 rule)")
+        elif avail and when in COLLECT_DAYS and ok_from < avail:
+            on = off_weekend(drop - timedelta(days=1 if when == "the day before" else 0), drop)[0]
+            if on < avail:
+                explain.append(f"Collected {on:%d/%m}, the day before the {avail:%d/%m} it is available from - bagged "
+                               "ballast is ready the day before, no email (your 11/12 rule)")
         if same:
             # only the day changes, never the time (his 16/11): the work PC moves the collection onto the delivery
             # day keeping the time CTMS has (ctms_items.collection_fix)

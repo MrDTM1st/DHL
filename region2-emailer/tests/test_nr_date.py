@@ -793,3 +793,70 @@ if __name__ == "__main__":
         if k.startswith("test_") and f.__code__.co_argcount == 0:
             f()
     print("ok")
+
+
+# ---------- bagged ballast (his 11/12) and an ask the rule no longer needs (14/12) ----------
+BAGS = ["0057/100500/002"]          # ballast in 1 t bags
+DEC14 = datetime(2026, 12, 14, 10, 0)
+
+
+def test_bagged_ballast_is_collected_the_day_before_its_availability_without_asking():
+    # his 11/12: "bagged ballast will usually always be available the day before" - a morning delivery on the
+    # availability day, far from the yard, is collected the day before with no email to Network Rail
+    r = _site(_rec(date="18/12/2026", materials="60x ballast", product_codes=BAGS), "18/12/2026")
+    plan = N.collect_plan(r, "18/12/2026")
+    assert plan["verdict"] == "fine" and plan["collect"] == "17/12/2026" and "bagged" in plan["why"]
+    assert N.on_new_date({"records": [r]}, r, "18/12/2026", "the site's reply") is False
+    assert "nr_date" not in r
+    # a Monday's stock: the Friday before counts as the day before (never collected at the weekend)
+    r = _site(_rec(date=MON, materials="40x ballast", product_codes=BAGS), MON)
+    assert N.collect_from(r) == ("27/11/2026", "bagged ballast is ready the day before (his 11/12 rule)")
+    assert N.collect_plan(r, MON)["verdict"] == "fine"
+    # two days early is still an ask - and loose ballast, or anything else, is asked about as before
+    r = _site(_rec(date="17/12/2026", avail="18/12/2026", materials="60x ballast", product_codes=BAGS), "17/12/2026")
+    assert N.collect_plan(r, "17/12/2026")["verdict"] == "ask"
+    r = _site(_rec(date="18/12/2026", materials="100x loose ballast", product_codes=["0057/100500/001"]),
+              "18/12/2026")
+    assert N.collect_plan(r, "18/12/2026")["verdict"] == "ask" and N.collect_from(r)[0] == "18/12/2026"
+
+
+def test_an_ask_the_rule_no_longer_needs_is_dismissed_by_the_audit_before_it_goes():
+    # 14/12: bagged ballast drafted as an ask before his 11/12 rule was in the code - the audit's second
+    # look dismisses it before the automatic run can send it, and nothing holds the CTMS update any more
+    r = _site(_rec(order="9100701", date="18/12/2026", materials="60x ballast"), "18/12/2026")
+    d = {"records": [r]}
+    N.on_new_date(d, r, "18/12/2026", "the site's reply")          # no product codes yet: asked, as it was
+    assert (r["nr_date"]["kind"], r["nr_date"]["state"]) == ("earlier", "to_send") and N.held(r)
+    r["product_codes"] = BAGS
+    assert N.audit(d, now=DEC14)
+    assert r["nr_date"]["state"] == "dismissed" and N.held(r) is None and r["delivery_date"] == "18/12/2026"
+    # one still needed stays as it was, looked at again without a change
+    keep = _site(_rec(order="9100702", date="18/12/2026", materials="100x loose ballast"), "18/12/2026")
+    d = {"records": [keep]}
+    N.on_new_date(d, keep, "18/12/2026", "the site's reply")
+    before = dict(keep["nr_date"])
+    assert N.audit(d, now=DEC14) == [] and keep["nr_date"] == before
+
+
+def test_the_ctms_run_collects_bagged_ballast_the_day_before_without_a_network_rail_check():
+    item = {"id": "t1", "kind": "update", "orders": ["9100501"], "what": "Sam replied - update the order"}
+    found = {"9100501|18/12/2026": {"lines": [{"ref": "9100501-1-1", "status": "UNSCHEDULED",
+                                                "deliver_by": "18/12/26 16:01"}]}}
+    r = _site(_rec(date="18/12/2026", materials="60x ballast", product_codes=BAGS), "18/12/2026")
+    p = P.plan([item], [r], found)[0]
+    assert not [c for c in p["checks"] if c["field"] == "nr_collect"], p
+    assert p["set"]["collect"].startswith("17/12/26") and any("bagged" in e for e in p["explain"]), p
+    # loose ballast on the same days still waits for Network Rail's yes
+    r = _site(_rec(date="18/12/2026", materials="100x loose ballast", product_codes=["0057/100500/001"]),
+              "18/12/2026")
+    p = P.plan([item], [r], found)[0]
+    assert [c for c in p["checks"] if c["field"] == "nr_collect"] and "collect" not in p["set"], p
+
+
+def test_a_held_update_says_it_is_the_collection_that_is_early():
+    # 14/12: one read "the site asked for <a day>, earlier than the <same day> we offered"
+    r = _site(_rec(date="18/12/2026", materials="100x loose ballast"), "18/12/2026")
+    N.on_new_date({"records": [r]}, r, "18/12/2026", "the site's reply")
+    item = {"id": "t1", "kind": "update", "orders": ["9100501"], "what": "Sam replied - update the order"}
+    said = P.plan([item], [r], {})[0]["explain"][0]
+    assert said.startswith("Waiting on Network Rail: collected 17/12/2026, before the 18/12/2026"), said

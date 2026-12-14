@@ -46,9 +46,9 @@ def _save(cache):
 
 
 def _osrm(a, b):
-    import urllib.request
+    import webopen               # the work PC's proxy there (14/12): plain urlopen never got out of it
     url = (f"https://router.project-osrm.org/route/v1/driving/{a[1]},{a[0]};{b[1]},{b[0]}?overview=false")
-    with urllib.request.urlopen(url, timeout=10) as r:
+    with webopen.urlopen(url, timeout=10) as r:
         d = json.loads(r.read())
     rt = (d.get("routes") or [None])[0]
     if not rt:

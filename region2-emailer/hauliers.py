@@ -327,8 +327,12 @@ def geocode(postcodes):
     """Postcode centroids via postcodes.io, cached on disk. Industrial sites
     often have TERMINATED postcodes that return nothing (DN16 1BP, the British
     Steel depot) - those fall back to the OUTCODE centroid, which is plenty
-    accurate for ranking who's nearest."""
+    accurate for ranking who's nearest.
+    Through webopen, so the work PC's proxy is used there (14/12): plain urlopen never got out of the work PC, so the
+    engine had no road miles at all since it moved there."""
+    import urllib.error
     import urllib.request
+    import webopen
     cache = geo_cache()
     want = {_norm_pc(p) for p in postcodes if p and _norm_pc(p)}
     need = sorted(w for w in want if cache.get(w) is None and w not in cache)
@@ -338,7 +342,7 @@ def geocode(postcodes):
                 "https://api.postcodes.io/postcodes",
                 data=json.dumps({"postcodes": need[i:i + 90]}).encode(),
                 headers={"Content-Type": "application/json"}, method="POST")
-            with urllib.request.urlopen(req, timeout=20) as r:
+            with webopen.urlopen(req, timeout=20) as r:
                 res = json.loads(r.read()).get("result") or []
             for x in res:
                 q = _norm_pc(x.get("query", ""))
@@ -354,12 +358,13 @@ def geocode(postcodes):
         key = f"OUTCODE:{oc}"
         if key not in cache:
             try:
-                with urllib.request.urlopen(
-                        f"https://api.postcodes.io/outcodes/{oc}", timeout=15) as r:
+                with webopen.urlopen(f"https://api.postcodes.io/outcodes/{oc}", timeout=15) as r:
                     rr = json.loads(r.read()).get("result") or {}
                 cache[key] = [rr["latitude"], rr["longitude"]] if rr.get("latitude") else None
+            except urllib.error.HTTPError:
+                cache[key] = None            # postcodes.io answered: no such outcode
             except Exception:
-                cache[key] = None
+                pass                         # no answer at all (no way out to the web): asked again next time
         if cache.get(key):
             cache[w] = cache[key]
     json.dump(cache, open(os.path.join(HERE, "_pc_geo.json"), "w", encoding="utf-8"))

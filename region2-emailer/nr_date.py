@@ -237,6 +237,28 @@ def available(r):
     return days[0], ""
 
 
+BAGGED_BALLAST = ("0057/100500/002",)       # ballast in 1 t bags (ctms_codes: the single commonest code)
+
+
+def bagged_ballast(r):
+    """Every product on the order is ballast in 1 t bags."""
+    codes = [str(c).strip() for c in (r or {}).get("product_codes") or [] if str(c).strip()]
+    return bool(codes) and all(c.startswith(BAGGED_BALLAST) for c in codes)
+
+
+def collect_from(r):
+    """(day, why) - the first day the order can be collected without asking Network Rail: the stock's availability date,
+    or for bagged ballast the working day before it - his 11/12 "bagged ballast will usually always be available the day
+    before" (the Run still held such an order for it on 14/12). (None, why) as available() gives it."""
+    avail, why = available(r)
+    if not avail or not bagged_ballast(r):
+        return avail, why
+    day = _d(avail) - timedelta(days=1)
+    while day.weekday() >= 5:              # a Monday's stock: the Friday, collections being never at the weekend
+        day -= timedelta(days=1)
+    return day.strftime("%d/%m/%Y"), "bagged ballast is ready the day before (his 11/12 rule)"
+
+
 def _start(r):
     """The site's delivery start (HH:MM) off the parsed reply, when it is firm - "" when it isn't."""
     t = ((r or {}).get("details") or {}).get("time")
@@ -264,7 +286,8 @@ def collect_plan(r, day, start=None, run=None):
         return {"verdict": "undecided", "collect": "", "available": avail, "undecided": "availability",
                 "why": "the collection day can't be worked out from the record (several pick-ups?)"}
     a = _d(avail)
-    after = [(c, how) for c, how in days if _d(c) >= a]
+    first = _d(collect_from(r)[0]) or a        # bagged ballast: the working day before (his 11/12)
+    after = [(c, how) for c, how in days if _d(c) >= first]
     if not after:
         c, how = days[0]
         return {"verdict": "ask", "collect": c, "available": avail,
@@ -275,6 +298,10 @@ def collect_plan(r, day, start=None, run=None):
                 "why": f"the site's time isn't firm: a morning delivery is collected {_short(c)}, before the "
                        f"{_short(avail)} it is available from - an afternoon one could go {_short(after[0][0])}"}
     c, how = min(after, key=lambda x: _d(x[0]))
+    if _d(c) < a:
+        return {"verdict": "fine", "collect": c, "available": avail,
+                "why": f"collected {_short(c)} ({how}), before the {_short(avail)} it is available from - bagged "
+                       "ballast is ready the day before (his 11/12 rule)"}
     if _d(c) == a:
         return {"verdict": "fine", "collect": c, "available": avail,
                 "why": f"collected {_short(c)}, the day it is available from"}
@@ -286,12 +313,14 @@ def collect_plan(r, day, start=None, run=None):
             "why": f"collected {_short(c)} ({how}), later than the {_short(avail)} it is available from"}
 
 
-def on_new_date(d, r, new, why, reply_eid=None):
+def on_new_date(d, r, new, why, reply_eid=None, again=False):
     """The one place a site's date (by reply, by his confirm of a parsed date, by phone) lands on a delivery record -
     judged by his 25/11 rule (collect_plan). Collected before the stock's availability: the order stays put and the
     "is this allowed" email is drafted. After it: the order moves and the "collected later than usual" heads-up is
     drafted. On it: it just moves. Not sure: drafted, held for him. Returns True when the order's date changed. `d` is
-    the loaded tracker (the caller saves it)."""
+    the loaded tracker (the caller saves it).
+    again: audit's second look at an "is this allowed" draft that hasn't gone yet - the rule it was made under may have
+    changed since (bagged ballast, his 11/12; the work PC's road miles, 14/12), and one no longer needed is dismissed."""
     import tracker
     new = str(new or "").strip()
     if not _d(new) or r.get("kind", "delivery") != "delivery":
@@ -303,7 +332,8 @@ def on_new_date(d, r, new, why, reply_eid=None):
     if cur.get("asked") == new and cur.get("kind") == "earlier":
         if cur.get("state") == "allowed":
             return tracker.move_date(d, r, new, why)
-        if cur.get("state") in ("sent", "not_allowed") or (cur.get("state") == "to_send" and not cur.get("his")):
+        if cur.get("state") in ("sent", "not_allowed") or (cur.get("state") == "to_send" and not cur.get("his")
+                                                            and not again):
             return False        # already asked (or answered) for this very day: nothing new
     plan = collect_plan(r, new)
     his, held_why = "", ""
@@ -320,8 +350,9 @@ def on_new_date(d, r, new, why, reply_eid=None):
     else:
         kind = {"ask": "earlier", "tell": "later", "fine": None}[plan["verdict"]]
     now = tracker._now()
-    if cur.get("state") == "to_send" and (cur.get("asked") != new or (kind is None and cur.get("his"))):
-        # a draft for another day, or one held on the site's time that turns out not to be needed: never sent now
+    if cur.get("state") == "to_send" and (cur.get("asked") != new or (kind is None and (cur.get("his") or again))):
+        # a draft for another day, or one held on the site's time (or made under an older reading of the rule) that
+        # turns out not to be needed: never sent now
         cur.update(state="dismissed", superseded_by=new, answered_at=now)
         cur.pop("held", None)
     if cur.get("state") == "sent" and cur.get("asked") != new and kind is None:
@@ -390,11 +421,15 @@ def audit(d, now=None):
         # until 27/11, when those started going by themselves): put to the rule again
         again = cur.get("state") == "to_send" and cur.get("asked") == day and (
             cur.get("his") == "time" or (cur.get("his") == "availability" and cur.get("kind") == "later"))
-        if cur and not again:
+        # an "is this allowed" draft that hasn't gone: put to the rule as it is now - bagged ballast (his 11/12) and the
+        # work PC's road miles (14/12) both turned asks made earlier into ones nobody needs
+        stale = cur.get("state") == "to_send" and cur.get("asked") == day and cur.get("kind") == "earlier" \
+            and not cur.get("his")
+        if cur and not again and not stale:
             continue                     # the rule was put to it when the site's day landed
         before = json.dumps(cur, sort_keys=True)
         on_new_date(d, r, day, cur.get("why") or "the site's reply (his 25/11 rule)",
-                    reply_eid=cur.get("reply_eid") or None)
+                    reply_eid=cur.get("reply_eid") or None, again=stale)
         nd = r.get("nr_date") or {}
         if json.dumps(nd, sort_keys=True) != before:
             out.append((r, nd))
