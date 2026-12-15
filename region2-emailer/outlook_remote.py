@@ -189,6 +189,16 @@ def cmd_show(a):
     return 0
 
 
+def cmd_attach(a):
+    """Emails put on an unsent draft, as attachments. Nothing is sent: `show` it to him again after."""
+    r = ask("attach", {"id": a.id, "emails": a.emails})
+    print(f"On the draft to {r.get('to', '')} - {r.get('subject', '')} (NOT sent):")
+    for x in r.get("added") or []:
+        print(f"  + {x}")
+    print(f"attached now: {len(r.get('attachments') or [])}")
+    return 0
+
+
 def cmd_send_draft(a):
     said = " ".join((a.said or "").split())
     if not said:
@@ -244,6 +254,8 @@ def run(a):
         return cmd_show(a)
     if a.cmd == "attachment":
         return cmd_attachment(a)
+    if a.cmd == "attach":
+        return cmd_attach(a)
     if a.cmd == "send-draft":
         return cmd_send_draft(a)
     if a.cmd == "move":
@@ -282,6 +294,9 @@ def main(argv=None):
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--full", action="store_true", help="the whole body, the earlier emails too")
+    p = sub.add_parser("attach")
+    p.add_argument("id", help="the unsent draft")
+    p.add_argument("emails", nargs="+", help="the emails to put on it, by id (from search)")
     p = sub.add_parser("send-draft")
     p.add_argument("id")
     p.add_argument("--fingerprint", required=True, help="from show: the draft exactly as he was shown it")

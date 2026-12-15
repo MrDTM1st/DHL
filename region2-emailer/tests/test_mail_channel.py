@@ -613,6 +613,85 @@ def test_claude_may_read_an_attachment_and_the_cli_saves_it_in_a_folder_of_its_o
         R.ask = saved_ask
 
 
+# ---- his 15/12 "you attach only the important emails" ... "Build it in now" ----
+class _Email:
+    Class, To, CC, BCC, Body, SenderName, SenderEmailAddress, SenderEmailType = 43, "a@x", "", "", "hello", "Site Contact", "b@x", "SMTP"
+
+    def __init__(self, eid, subject="S", sent=True, cls=43):
+        self.EntryID, self.Subject, self.Sent, self.Class, self.saved, self.went = eid, subject, sent, cls, 0, False
+        self.ReceivedTime = M.datetime(2026, 12, 15, 18, 1)
+        self.on = []
+        me = self
+
+        class Atts:
+            @property
+            def Count(self):
+                return len(me.on)
+
+            def Item(self, i):
+                return _Att(f"{me.on[i - 1][0].Subject}.msg", b"")
+
+            def Add(self, it, kind):
+                me.on.append((it, kind))
+        self.Attachments = Atts()
+
+    def Save(self):
+        self.saved += 1
+
+    def Send(self):
+        self.went = True
+
+
+def _desk(*mails):
+    box = {m.EntryID: m for m in mails}
+    return type("NS", (), {"GetItemFromID": lambda self, i, s: box[i]})(), type("St", (), {"StoreID": "s"})()
+
+
+def test_emails_go_on_an_unsent_draft_as_themselves_and_nothing_is_sent():
+    draft, one, two = _Email("D1", "Handover", sent=False), _Email("E1", "Order one"), _Email("E2", "Order two")
+    ns, store = _desk(draft, one, two)
+    before = M._describe(draft)["fingerprint"]
+    r = M.do_attach(ns, store, {"id": "D1", "emails": ["E1", "E2"]})
+    assert draft.on == [(one, 5), (two, 5)] and draft.saved == 1                 # 5: the email itself, opens as one
+    assert r["attachments"] == ["Order one.msg", "Order two.msg"] and "Site Contact" in r["added"][0] and "Order one" in r["added"][0]
+    assert r["fingerprint"] != before                                               # a send needs him shown it again
+    assert not (draft.went or one.went or two.went)
+
+
+def test_a_wrong_email_leaves_the_draft_as_it_was():
+    draft, one, note = _Email("D1", "Handover", sent=False), _Email("E1", "Order one"), _Email("N1", "A meeting", cls=26)
+    ns, store = _desk(draft, one, note)
+    for args, words in (({"id": "D1", "emails": ["E1", "GONE"]}, "No message with that id"), ({"id": "D1", "emails": ["E1", "N1"]}, "Only emails"),
+                        ({"id": "D1", "emails": ["D1"]}, "not the draft itself"), ({"id": "D1", "emails": []}, "Which emails"),
+                        ({"id": "D1", "emails": ["E1", "E1"]}, "twice"), ({"id": "D1", "emails": [f"E{i}" for i in range(11)]}, "At most 10"),
+                        ({"id": "E1", "emails": ["D1"]}, "not an unsent draft")):
+        try:
+            M.do_attach(ns, store, args)
+            raise AssertionError(f"attached: {args}")
+        except M.Fail as e:
+            assert words in str(e), (words, str(e))
+    assert draft.on == [] and draft.saved == 0 and one.on == []
+
+
+def test_claude_may_attach_emails_to_a_draft_and_the_cli_says_it_isnt_sent():
+    import contextlib
+    import io
+    fresh()
+    assert call("/api/mail/command", {"action": "attach", "args": {"id": "D1", "emails": ["E1"]}}, key=AGENT)[0] == 200
+    fresh()
+    asked, saved_ask = [], R.ask
+    R.ask = lambda action, args, patience=150: asked.append((action, args)) or {"to": "a@x", "subject": "Handover", "added": ["Site Contact: Order one"],
+                                                                                "attachments": ["Order one.msg"]}
+    try:
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            assert R.cmd_attach(type("A", (), {"id": "D1", "emails": ["E1"]})()) == 0
+        assert asked == [("attach", {"id": "D1", "emails": ["E1"]})]
+        assert "NOT sent" in buf.getvalue() and "Order one" in buf.getvalue() and "attached now: 1" in buf.getvalue()
+    finally:
+        R.ask = saved_ask
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

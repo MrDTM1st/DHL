@@ -20,6 +20,8 @@ NOT the profile's default store - see check_sending.py for why that matters):
                                             its whole conversation with thread
     draft   {to, cc, bcc, subject, body, reply_to, reply_all, forward}
                                             saved in Drafts, from the DHL account
+    attach  {id, emails}                    emails put on an unsent draft as attachments,
+                                            each as itself; nothing is sent
     send    the same as draft - the cloud then puts it on the dashboard for his
             OK. This script never sends on "send".
     send_draft {id, fingerprint}            ONLY ever queued by the cloud after he
@@ -45,6 +47,8 @@ MAX_SCAN = 3000
 MAX_BODY = 60_000
 MAX_THREAD = 25
 MAX_MOVE = 50
+MAX_EMAILS = 10              # emails put on one draft: the ones that matter, not the whole chain
+OL_EMAIL = 5                 # Outlook's olEmbeddeditem: an email attached as itself
 # Every email the inbox clean-up files, with its new EntryID, so a filing can be put back (the same log the home PC's
 # clean-up kept before 30/11; it moved here with the state)
 CLEANUP_LOG = os.path.join(HERE, "_inbox_cleanup_log.jsonl")
@@ -439,6 +443,33 @@ def do_draft(app, ns, acct, store, args):
     return out
 
 
+def do_attach(ns, store, args):
+    """Emails put on an unsent draft as attachments, each as itself - his 15/12 handover: "you attach only the important emails",
+    then "Build it in now". Every one is found before any goes on, so a wrong id leaves the draft as it was. It comes back
+    with a new fingerprint: what he is shown next has them on it. Nothing here sends."""
+    m = _item(ns, store, args.get("id"))
+    if not _unsent_draft(m):
+        raise Fail("That is not an unsent draft - nothing attached.")
+    ids = [str(i).strip() for i in (args.get("emails") or []) if str(i or "").strip()]
+    if not ids:
+        raise Fail("Which emails? Give their ids (from search).")
+    if len(ids) > MAX_EMAILS or len(set(ids)) != len(ids):
+        raise Fail(f"{'The same email twice' if len(set(ids)) != len(ids) else f'{len(ids)} emails'} - nothing attached. "
+                   f"At most {MAX_EMAILS}, each once.")
+    emails = [_item(ns, store, i) for i in ids]
+    for it in emails:
+        if getattr(it, "Class", 0) != 43 or str(it.EntryID) == str(m.EntryID):
+            raise Fail("Only emails can go on it, and not the draft itself - nothing attached.")
+    for it in emails:
+        m.Attachments.Add(it, OL_EMAIL)
+    m.Save()
+    m = ns.GetItemFromID(str(m.EntryID), store.StoreID)    # read it back as saved
+    out = _describe(m)
+    out["added"] = [f"{getattr(it, 'SenderName', '') or _sender(it)}, {_when(getattr(it, 'ReceivedTime', None) or getattr(it, 'SentOn', None))}: {it.Subject}"
+                    for it in emails]
+    return out
+
+
 def do_send_draft(ns, acct, store, args):
     m = _item(ns, store, args.get("id"))
     if getattr(m, "Class", 0) != 43 or getattr(m, "Sent", False):
@@ -536,6 +567,8 @@ def run(cmd):
         return do_read(ns, store, args)
     if action in ("draft", "send"):
         return do_draft(app, ns, acct, store, args)
+    if action == "attach":
+        return do_attach(ns, store, args)
     if action == "send_draft":
         return do_send_draft(ns, acct, store, args)
     if action == "move":

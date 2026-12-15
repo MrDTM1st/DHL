@@ -12,9 +12,10 @@ reads as being in the right box, and nothing is saved until what was typed reads
           clicked, the cursor checked, the note at its end, read back, Save, Close
   update  each line opened, its Veh Type box, deliver comment and Services read. The comment already what the plan would
           type: this line has been done. A Veh Type or another comment there: CTMS has it, HELD with nothing typed, unless
-          "Type it in anyway" was picked. Else the times, the deliver side's comment, services off and on, the Veh Type
-          only when the box is empty and never over another vehicle; Save (the schedule question OK'd), Close; then Order
-          Summary read: Ready At and Deliver By must be what was typed
+          "Type it in anyway" was picked. Else the times, the deliver side's comment (all of the one there cleared first,
+          the new one read back, and what it went over said), services off and on, the Veh Type only when the box is
+          empty and never over another vehicle; Save (the schedule question OK'd), Close; then Order Summary read: Ready At
+          and Deliver By must be what was typed
 
 A stop backs out of whatever is open without saving, so one item going wrong needn't hold up the next.
 """
@@ -33,6 +34,7 @@ TEMPLATES = os.path.join(HERE, "ctms_item_templates.json")
 
 SERVICE_ROWS = 14                  # the Services grid's rows, as the Access Bridge reads them
 SCHEDULE_READS = 3                 # after a Save, how many reads the schedule question gets to come up
+COMMENT_READS = 4                  # after the comment box's own Save, how many reads the card gets to show it
 # What a job's hours owe: what's typed in the grid (his "N / SAT / SUN + Tab", 31/10) and how its Service Id starts once it's in
 OWED_SERVICES = {"NIGHT": ("N", "NIGHT"), "SATURDAY": ("SAT", "SAT"), "SUNDAY": ("SUN", "SUN")}
 # The open order's Veh Type box, what it shows - only these are ever picked ("the vehicle tab, we don't use that rigid
@@ -52,7 +54,7 @@ ORDER_SAVE, ORDER_CLOSE = (337, 733), (424, 733)
 TAB_DETAIL, TAB_LOC, TAB_SERVICES = (57, 187), (365, 187), (750, 186)
 TAB_BODY = [20, 200, 1250, 700]    # what a tab's click changes
 LOC_COMMENTS, LOC_EDIT = (180, 643), (1080, 676)
-LOC_BOX_LINE, LOC_BOX_SAVE = (575, 258), (470, 578)
+LOC_BOX_LINE, LOC_BOX_SAVE = (575, 238), (470, 578)     # the box's first line (258, its second, until 15/12)
 TIMES_X = (185, 250, 333, 398)     # from date, from time, to date, to time
 COLLECT_Y, DELIVER_Y = 357, 380
 SERVICE_NEW, SERVICE_DELETE = (378, 648), (734, 648)
@@ -139,6 +141,14 @@ def other_fields(els):
     """What the card's boxes hold, all but Special Instructions: nothing else may change when a note goes on."""
     box = si_box(els)
     return [(tuple(e.get("at") or ()), str(e.get("v") or "")) for e in card_of(els) or [] if e.get("r") == "text" and e is not box]
+
+
+def clear_lines(text):
+    """The keys that empty the comment's box: it wraps, and Home / Shift+End keep to ONE wrapped line of it (15/12: the cursor
+    on the second, a new comment went in behind the first line of the old, and the job called it done). Line by line, the next
+    moving up into its place and the cursor falling back to the ones above - more times than it can have lines, as the rest
+    do nothing to an empty box."""
+    return [_key("home"), _key("shift+end"), _key("delete")] * (len(text) // 40 + 2 * text.count("\n") + 2)
 
 
 def deliver_comment(els):
@@ -568,12 +578,14 @@ class Items:
         now = self.veh_now()
         self.stage("opened")
         comments = str(s.get("comments") or "")
-        if not s.get("anyway"):
+        said = ""
+        if comments or not s.get("anyway"):    # read even when it's typed anyway: what it goes over is said, never just lost
             self.run([ANCHOR, _click(TAB_LOC, react=True, box=TAB_BODY, timeout=10),
                       _click(LOC_COMMENTS, react=True, box=[20, 500, 1250, 760], timeout=10)])
             said = deliver_comment(self.look())
             if said is None:
                 raise Stop(f"{ref}: its LOC Detail comments would not read, so nothing was typed.")
+        if not s.get("anyway"):
             if comments and said.strip() == comments.strip():
                 # this very update went in before: a run stopped part way, or a repeat - unless CTMS didn't keep its dates
                 if not s.get("deliver") or (line or {}).get("deliver_by") == ends(s["deliver"])[1]:
@@ -658,14 +670,25 @@ class Items:
             steps += [_click((1195, 312), after=0.08)] * downs
             steps += [ctms_orders._find(self.t, name, VEH_LIST, 3, click=True, react=True)]
         # the comment: LOC Detail > Comments, the deliver side's Edit, its own Save. Only there (where it's read, 30/10)
-        if comments and not dry:
+        note = bool(comments) and not dry and said.strip() != comments.strip()
+        if note:
             steps += [_click(TAB_LOC, react=True, box=TAB_BODY, timeout=10), _click(LOC_COMMENTS, after=0.6),
-                      _click(LOC_EDIT, react=True, timeout=10), _click(LOC_BOX_LINE, after=0.3), _key("home"), _key("shift+end"),
-                      _type(comments), _click(LOC_BOX_SAVE, react=True, timeout=10)]
+                      _click(LOC_EDIT, react=True, timeout=10), _click(LOC_BOX_LINE, after=0.3)] + clear_lines(said)
+            steps += [_type(comments), _click(LOC_BOX_SAVE, react=True, timeout=10)]
         try:
             self.run(steps)
         except RuntimeError as e:
             raise Stop(f"{ref}: the update stopped part way ({e}), so nothing of this line was saved.")
+        if note:
+            got = deliver_comment(self.look())
+            for _ in range(COMMENT_READS - 1):
+                if got is not None and got.strip() == comments.strip():
+                    break
+                time.sleep(0.5)
+                got = deliver_comment(self.look())
+            if got is None or got.strip() != comments.strip():
+                raise Stop(f"{ref}: its deliver comment reads '{(got or '').strip()}' now, not what was typed - that box saves by itself, "
+                           "so put it right by hand (LOC Detail > Comments). Nothing else of this line was saved.")
         self.stage("typed")
         if dry:
             if not self.clear_up():
@@ -685,6 +708,7 @@ class Items:
         bits = [f"collect {s['collect']}" if s.get("collect") else "",
                 f"collection moved to {fix['day']} (it was {fix['was']})" if fix else "",
                 f"deliver {s['deliver']}" if s.get("deliver") else "",
+                (f"deliver comment over '{' '.join(said.split())}'" if said.strip() else "deliver comment") if note else "",
                 VEH_SHOWS[veh][1] if veh else (f"{VEH_SHOWS[s['veh']][1]} already" if s.get("veh") else ""),
                 ("+" + "+".join(c.split(":")[0] for c in adds)) if adds else "", f"-{len(removes)} service(s)" if removes else ""]
         return f"{ref}: {', '.join(x for x in bits if x)}"

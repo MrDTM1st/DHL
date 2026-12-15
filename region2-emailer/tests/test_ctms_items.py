@@ -51,6 +51,40 @@ class FakeOrder:
         self.summary_keeps_typing = False
         self.summary_dirty = self.save_ask = False
         self.summary_open, self.summary_saved = True, 0
+        # the deliver comment's own box (LOC Detail > Comments > Edit), as it was 15/12: it wraps, Home and Shift+End keep to
+        # one wrapped line, and its Save puts it on the order there and then
+        self.box, self.caret, self.picked = None, 0, None
+        self.box_stuck = False          # a box that won't let go of what's in it
+
+    BOX_WIDE = 98
+
+    def box_lines(self):
+        """Where each line of the box starts and ends as it shows: broken at its own line ends, and wrapped after a space or a stop."""
+        out, at = [], 0
+        for part in self.box.split("\n"):
+            end = at + len(part)
+            while end - at > self.BOX_WIDE:
+                cut = max(self.box.rfind(c, at, at + self.BOX_WIDE) for c in " .") + 1
+                cut = cut if cut > at else at + self.BOX_WIDE
+                out.append((at, cut))
+                at = cut
+            out.append((at, end))
+            at = end + 1
+        return out
+
+    def box_key(self, key):
+        start, end = [(a, b) for a, b in self.box_lines() if a <= self.caret][-1]
+        if key == "home":
+            self.caret, self.picked = start, None
+        elif key == "shift+end":
+            self.picked = (self.caret, end) if end > self.caret else None
+        elif key == "delete" and not self.box_stuck:
+            a, b = self.picked or (self.caret, min(self.caret + 1, len(self.box)))
+            self.box, self.caret, self.picked = self.box[:a] + self.box[b:], a, None
+
+    def box_type(self, text):
+        a, b = (self.picked if self.picked and not self.box_stuck else None) or (self.caret, self.caret)
+        self.box, self.caret, self.picked = self.box[:a] + text + self.box[b:], a + len(text), None
 
     # -- what the Access Bridge hands over
     def read(self):
@@ -111,6 +145,11 @@ class FakeOrder:
                 self.find(s)
             elif a == "click":
                 self.click(s)
+            elif a == "key" and self.box is not None:
+                self.box_key(s["key"])
+            elif a == "type" and self.box is not None:
+                self.typed.append(s["text"])
+                self.box_type(s["text"])
             elif a == "type":
                 self.typed.append(s["text"])
                 if self.tab == "services" and s["text"] in self.takes:
@@ -170,8 +209,16 @@ class FakeOrder:
             self.tab = "loc"
         elif px == I.TAB_SERVICES:
             self.tab = "services"
+        elif px == I.LOC_EDIT:
+            self.box, self.caret, self.picked = self.comment, 0, None
+        elif self.box is not None and 100 < px[0] < 810 and 228 <= px[1] < 290:
+            # the line clicked on, 20 px each from the box's top (seen 15/12: 238 is its first line, 258 its second)
+            lines, k = self.box_lines(), (px[1] - 228) // 20
+            self.caret, self.picked = (lines[k][0] if k < len(lines) else len(self.box)), None
         elif px == I.LOC_BOX_SAVE:
             self.dirty = True
+            if self.box is not None:
+                self.comment, self.box = self.box, None
         elif px == I.SERVICE_NEW or px == I.SERVICE_DELETE:
             self.dirty = True
         elif px == I.ORDER_SAVE:
@@ -464,6 +511,54 @@ def test_this_very_update_already_in_counts_as_done():
     o = _updated(comment="05/11/26 08:00 - Sam ", veh="rigid")
     said = _items(o).update(o.ref, SET)
     assert "has this update already" in said and o.saved == 0 and o.typed.count("05/11/26 08:00 - Sam") == 0
+
+
+LONG = ("Delivery Thursday 5th 0800hrs to 1200hrs - HIAB is needed - Call 1 hour before arrival - w3w table.chairs.lamps - "
+        "Rigid or Artic RS is needed")
+
+
+def test_typing_over_a_comment_replaces_all_of_it_however_many_lines_it_wraps_over():
+    # 15/12: typed over one that wrapped, the new comment went in behind the first line of the old - "...w3w table.05/11/26
+    # 08:00 - Sam" - and the job called it done
+    for old in ("", "Sam", LONG, " / ".join([LONG] * 6), "Gate code 1\n\nAsk for Sam - " + LONG):
+        o = _updated(comment=old)
+        said = _items(o).update(o.ref, dict(SET, anyway=True))
+        assert o.comment == SET["comments"], (old[:40], o.comment)
+        assert o.saved == 1 and not o.open_card
+        # and what it went over is said, so nothing of his is lost without a word
+        assert ("over '" in said) is bool(old) and (not old or " ".join(old.split())[:60] in said), said
+
+
+def test_the_box_is_emptied_whichever_line_the_cursor_is_on():
+    # the click that puts the cursor in it landed on the second line: the first was what stayed behind on 15/12. One with line
+    # ends of its own, which Delete can't go back over, from its first line - where the click lands now
+    for old in ("Sam", LONG, " / ".join([LONG] * 6), "Gate code 1\n\nAsk for Sam - " + LONG, "x" * 1500):
+        o = FakeOrder()
+        o.box = old
+        for start, _ in o.box_lines()[:1 if "\n" in old else None]:
+            o.box, o.caret, o.picked = old, start, None
+            for s in I.clear_lines(old):
+                o.box_key(s["key"])
+            assert o.box == "", (old[:30], start, o.box[:60])
+
+
+def test_a_comment_that_doesnt_read_back_is_never_called_done():
+    o = _updated(comment=LONG)
+    o.box_stuck = True
+    job = _items(o)
+    try:
+        job.update(o.ref, dict(SET, anyway=True))
+        raise AssertionError("should have stopped")
+    except I.Stop as e:
+        assert "deliver comment reads" in str(e) and LONG[:40] in str(e) and "by hand" in str(e)
+    assert o.saved == 0                                                  # the times and services with it: not kept
+
+
+def test_typing_it_anyway_leaves_a_comment_that_is_right_already():
+    o = _updated(comment=SET["comments"], have=("REAR STEER",))
+    said = _items(o).update(o.ref, dict(SET, anyway=True))
+    assert o.comment == SET["comments"] and o.typed.count(SET["comments"]) == 0
+    assert o.saved == 1 and "HIAB" in o.typed and "over '" not in said
 
 
 DELIVER_ONLY = {"deliver": "18/11/26 09:00-11:00", "comments": "18/11/26 09:00 - Sam", "veh": "rigid",

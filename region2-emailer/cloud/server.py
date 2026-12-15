@@ -136,7 +136,7 @@ _ctms = {
     "running": None,       # the command handed out and not yet answered
     "captures": {},        # name -> {data, size, at}, oldest first
     "control_until": 0.0,  # "Claude can act" is on until then (switched on from the dashboard only)
-    "control_touched": False,   # switched on/off, or Stop, since this start: a carried ticket counts no more
+    "control_touched": False,   # switched on/off, Stop, or a ticket given out since this start: a carried one counts no more
     "payloads": {},        # command id -> {data, size}: the screen an answer came back with
     "asked": {},           # command id -> who asked, for the activity list
     "polling": 0,          # check-ins being held open right now
@@ -181,7 +181,8 @@ _ctms_cv = threading.Condition(_lock)
 MAIL_CLAUDE = ("search", "read", "folders", "draft", "send",
                "move",                   # his inbox clean-up (04/12): out of the Inbox into a folder, or back; logged
                "send_draft",             # his 04/12: sent from the chat once he says so - see _mail_send_args
-               "attachment")             # his 04/12 "build attachment reading": an email's attachment, read only
+               "attachment",             # his 04/12 "build attachment reading": an email's attachment, read only
+               "attach")                 # his 15/12 "Build it in now": emails put on an unsent draft; nothing is sent
 _MAIL_FP = re.compile(r"[0-9a-f]{64}")   # mail_ops.fingerprint: sha256 of what he was shown
 _MAIL_SAID_MAX = 300
 _MAIL_TTL = 120              # an unclaimed command expires: the home PC is away
@@ -2982,6 +2983,8 @@ class Handler(BaseHTTPRequestHandler):
                 watch = time.time() < _ctms["watch_until"]
                 control = _ctms_armed()
                 ticket = _ctms_ticket(_ctms["control_until"]) if control and DASH_KEY else ""
+                if ticket:          # this start's own from here: one handed back is no longer news of a restart (15/12, a
+                    _ctms["control_touched"] = True     # Run's came back as it ended, and the switch was on again)
                 # A restart empties this memory; the bridge only sends its bulky
                 # parts when they change, so tell it to send them again.
                 resync = not _ctms["state"].get("screens")

@@ -213,6 +213,29 @@ def test_the_switch_outlasts_the_dashboard_restarting_but_never_a_switch_off_or_
     assert not b.armed and b.ticket == ""
 
 
+def test_a_run_that_ends_after_a_restart_doesnt_leave_the_switch_on():
+    # 15/12: the first Run after a deploy. It ended and the switch went back off - then the work PC's next check-in handed
+    # the run's own ticket back, it was taken for one carried over the restart, and Look mum came on again by itself for
+    # the rest of the run's 40 minutes
+    fresh()
+    try:
+        poll()
+        run = call("/api/ctms/todo/run", {"ids": ["a1"]})[1]["run"]
+        r = poll()[1]
+        assert r["control"] is True and r["ticket"]                 # on for the run; the bridge holds its ticket
+        call("/api/ctms/todo/ran", {"run": run, "ok": True, "said": "1 of 1 done"}, key=AGENT)
+        after = call("/api/ctms/poll", {"state": {"version": "1"}, "armed": True, "ticket": r["ticket"]}, key=BRIDGE)[1]
+        assert after["control"] is False and after["ticket"] == "" and not S._ctms_armed()
+        assert not any("restarting" in x["detail"] for x in call("/api/ctms/status")[1]["results"])
+        # and the dashboard restarting in the middle of a run still keeps it on for what's going
+        fresh()
+        assert call("/api/ctms/poll", {"state": {"version": "1"}, "ticket": r["ticket"]}, key=BRIDGE)[1]["control"] is True
+    finally:
+        S._ctms["control_until"] = 0.0
+        S._ctms["todo_run"] = None
+        S._queue.clear()
+
+
 def test_a_work_pc_set_to_observe_only_is_not_sent_actions():
     fresh()
     poll({"version": "2", "control": False})
