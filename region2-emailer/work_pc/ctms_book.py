@@ -13,7 +13,9 @@ through the Access Bridge. In order, the way he books:
      be set before you create the trip"
   4. one line going on several vehicles: split equally through Order Summary, which brings the weight down with it
      (his rule: "whatever weight it had when it initially came into CTMS is the original weight you're supposed to be
-     splitting it down to" - nothing is typed into a weight here)
+     splitting it down to" - nothing is typed into a weight here). The parts are then set to their loads: each vehicle
+     filled to the most it carries before the next (his 15/12 "the script should be split to max vehicle weight"), or shared
+     out evenly where its maximum isn't known - CTMS leaves what doesn't divide on one of them
   5. each vehicle's trip: its lines selected in one go (his way 03/11: Shift-click down to the last, Ctrl-click when
      others sit between them), Create New Trip, the carrier, the trailer, the haulage (typed only when he gave one: tier 1
      comes off the matrix, DHL NOC stays 0), Create Trip, Yes once the box names the right carrier and a real cost; Save;
@@ -476,6 +478,53 @@ def load_plan(loads, vehicles):
 def loads_said(plan):
     """Loads in a line: "20 on NR_ARTIC_FL, 10 on NR_FLAT_RIG"."""
     return ", ".join(f"{q:g} on {t}" for q, t in plan or [])
+
+
+def whole(v):
+    """A quantity as a whole number ("150", "150.000", 150.0), or None when it isn't one."""
+    try:
+        n = float(str(v if v is not None else "").replace(",", "").strip())
+    except ValueError:
+        return None
+    return int(n) if n > 0 and n == int(n) else None
+
+
+def full_loads(total, kg, trailer, most_kg):
+    """One line's quantity with each vehicle filled to the most it carries before the next one is used (his 31/10, and 15/12
+    "the script should be split to max vehicle weight"): 150 t on tippers of 21 is seven of 21 and a 3. kg: the line's own
+    weight in CTMS, so what one of them weighs. -> [(qty, trailer)], as many as the weight needs, or None when its weight,
+    its quantity or the vehicle's maximum isn't known."""
+    total = whole(total)
+    try:
+        kg, most = float(str(kg or 0).replace(",", "")), float(most_kg or 0)
+    except (TypeError, ValueError):
+        return None
+    if total is None or kg <= 0 or most <= 0:
+        return None
+    each = int(most * total / kg + 1e-6)            # how many of them one vehicle carries
+    if each < 1:
+        return None                                 # one of them alone is over it: not for Book to settle
+    out = [each] * (total // each) + ([total % each] if total % each else [])
+    return [(float(q), str(trailer or "")) for q in out]
+
+
+def even_loads(total, vehicles, trailer):
+    """One line's quantity shared out evenly over its vehicles in whole units, the bigger loads first: 150 over 8 is six of
+    19 and two of 18. For a vehicle whose maximum nobody has given, a Split equally, or more vehicles picked than the weight
+    needs. CTMS's Split Orders rounds every part down and puts what's left over on one (15/12: seven of 18 and a 24, over
+    what a tipper takes). None when it divides exactly, which CTMS gets right by itself, or when the quantity isn't a whole
+    number anyone knows."""
+    n, total = max(1, int(vehicles or 1)), whole(total)
+    if n < 2 or total is None or total < n or total % n == 0:
+        return None
+    more = total % n
+    return [(float(total // n + (1 if i < more else 0)), str(trailer or "")) for i in range(n)]
+
+
+def sizes_said(plan):
+    """Loads of one trailer in a few words: "7 x 21, 1 x 3"."""
+    sizes = [q for q, _ in plan or []]
+    return ", ".join(f"{sizes.count(q)} x {q:g}" for q in sorted(set(sizes), reverse=True))
 
 
 def line_wants(refs, orders, qty):
@@ -1112,9 +1161,10 @@ class Booking:
             self.look(asking=True, card=True)
         self.unasked()
 
-    def check_line(self, ref, want=None):
+    def check_line(self, ref, want=None, reweigh=False):
         """His line checks on the card that is open (03/11): every item the Detail tab's product, the quantity the
-        order's. What can't be settled stops before anything is typed. Returns whether anything was changed."""
+        order's. What can't be settled stops before anything is typed. reweigh: the weight worked out again by CTMS even
+        where the quantity is right already. Returns whether anything was changed."""
         rows = ctms_lines.detail(self.els)
         if rows is None:
             rows = ctms_lines.detail(self.card_tab("Detail"))
@@ -1123,6 +1173,9 @@ class Booking:
             todo = ctms_lines.plan(ref, rows, its, want)
         except ctms_lines.Doubt as e:
             raise Stop(f"{e} Nothing was booked.")
+        if reweigh and want is not None and not todo["items"] and len(its) == 1:
+            todo["items"] = [(0, None, want)]
+            todo["said"].append(f"{ref}: weight worked out again for {want:g}")
         if self.dry:
             self.said += [w.replace(" put right", " would be put right") for w in todo["said"]]
             return False
@@ -1204,13 +1257,13 @@ class Booking:
             self.said.append(f"{ref}: {', '.join(todo)} put on")
         return todo
 
-    def prepare_line(self, ref, want=None):
+    def prepare_line(self, ref, want=None, reweigh=False):
         """One line made ready to book on its own card, opened once: the checks (Order Items' product, the quantity), the
         delivery type when the date makes it more urgent, one Save, Close. Returns whether anything was changed."""
         row = self.open_card(ref)
         typ = wanted_type(row.get("del_type"), row.get("deliver"), self.now)
         try:
-            changed = self.check_line(ref, want)
+            changed = self.check_line(ref, want, reweigh) if reweigh else self.check_line(ref, want)
         except Stop:
             self.close_card(saved=False)
             raise
@@ -1963,11 +2016,13 @@ class Booking:
             self.said.append(str(e))
 
     def book(self, orders, date, carrier, trailer, haulage, vehicles, qty=None, region=None, strategy=None, known=None,
-             loads=None, services=None):
+             loads=None, services=None, most_kg=None, equal=False):
         """The whole booking. self.trips says what was made, however it ended. known: the copies and re-uploads of these
         orders the home PC's ledger knows of (made there, or cleared by him) - any other is never booked. loads: a load
         a vehicle ([{"qty", "trailer"}], his 10 + 20 of 27/11) for one line going on several - it is split, each part set
-        to its load and booked on its own trailer, never halved and all on one."""
+        to its load and booked on its own trailer, never halved and all on one. most_kg: the most one vehicle of this
+        trailer carries, where he has given it: with no loads of its own, a line fills each vehicle to that before the next
+        (his 15/12), and one that can't go on the vehicles picked stops here. equal: his say-so to share it out evenly."""
         plan = load_plan(loads, vehicles)
         self.services = [str(c).upper() for c in services or [] if str(c).upper() in SERVICE_CODES]
         self.of = max(1, int(vehicles or 1))
@@ -2038,8 +2093,24 @@ class Booking:
                 raise Stop(f"{r['cust_ref']} collects {r.get('collect')} for a {r.get('deliver')} delivery: CTMS won't plan "
                            "one trip that waits more than a day - it puts the drop on the collection evening (12/11, "
                            "24/11). Move the collection nearer the delivery, then press Book again. Nothing was booked.")
-        self.halt("before anything was changed on the order")
         wants = line_wants(refs, orders, qty or {})
+        share, how = plan, ""
+        if len(lines) == 1 and not plan:
+            total = whole(wants.get(refs[0])) or whole(lines[0].get("dus"))
+            full = full_loads(total, lines[0].get("weight"), trailer, most_kg)
+            kg = float(str(lines[0]["weight"]).replace(",", "")) if full else 0.0
+            # 15/12: one trip was made for 150 t, then given up by hand. One vehicle a shade over its figure still goes
+            if full and len(full) > vehicles and (vehicles > 1 or kg > float(most_kg) * 1.05):
+                raise Stop(f"{refs[0]} is {total:,} at {kg:,.0f} kg, and a {trailer} "
+                           f"carries {full[0][0]:g} of them ({float(most_kg):,.0f} kg): that needs {len(full)} vehicles "
+                           f"({sizes_said(full)}), not {vehicles}. Nothing was booked.")
+            if vehicles > 1 and full and len(full) == vehicles and not equal:
+                share = full if len({q for q, _ in full}) > 1 else None      # all the same size: CTMS's own split is right
+                how = f"each vehicle filled to its maximum: {sizes_said(full)}"
+            elif vehicles > 1:
+                share = even_loads(total, vehicles, trailer)
+                how = f"shared out evenly: {sizes_said(share)}" if share else ""
+        self.halt("before anything was changed on the order")
         if sum([self.prepare_line(ref, wants.get(ref)) for ref in refs]):
             self.stage("the lines put right")
         else:
@@ -2047,14 +2118,15 @@ class Booking:
         if vehicles > 1 and len(lines) == 1:
             if self.dry:
                 self.said.append(f"{refs[0]} would be split into {vehicles}"
-                                 + (f", the parts set to {loads_said(plan)}" if plan else "") + ": rehearsing one of them")
+                                 + (f", the parts set to {loads_said(plan)}" if plan else f", {how}" if how else "")
+                                 + ": rehearsing one of them")
                 self.trip(refs, carrier, plan[0][1] if plan else trailer, haulage)
                 return self.trips
             self.halt(f"before {refs[0]} was split")
             refs = self.split(refs[0], vehicles, orders, date)
             self.stage("the split")
-            if plan:
-                self.set_loads(refs, plan)
+            if share:
+                self.set_loads(refs, share, how=how)
                 self.stage("the loads")
         if vehicles > 1:
             for i, ref in enumerate(refs):
@@ -2064,16 +2136,28 @@ class Booking:
             self.trip(refs, carrier, trailer, haulage)
         return self.trips
 
-    def set_loads(self, refs, plan):
+    def set_loads(self, refs, plan, how=""):
         """Each part of a split set to its vehicle's load - CTMS's Split Orders only halves a line (his recipe, 02/11:
         "update the quantity and the weight on each individual order to make one say 20 and then the other one say 10").
         The quantity goes on the part's card as any put-right does (Order Items' Ordered, its Weight cleared for CTMS
         to fill from it, the Detail tab's Qty, Save). The parts going down are set first, so the order never shows more
-        than it holds on the way. Part i takes load i, the trip after it the same load's trailer."""
+        than it holds on the way. Part i takes load i, the trip after it the same load's trailer. how: loads Book worked out
+        itself (full_loads, even_loads), in words - CTMS shared the line's WEIGHT out to the kilo whatever the quantities
+        came to, so every part's weight is worked out again, the ones whose quantity is right already too."""
         if len(refs) != len(plan):
             raise Stop(f"The split made {len(refs)} parts ({', '.join(refs)}), not the {len(plan)} loads "
                        f"({loads_said(plan)}): look at Order Summary before anything else. Nothing was booked.")
-        for i in sorted(range(len(refs)), key=lambda i: plan[i][0]):
-            self.prepare_line(refs[i], float(plan[i][0]))
-        self.said.append("the parts set to their loads: " + ", ".join(f"{ref} {q:g} for {t}"
-                                                                     for ref, (q, t) in zip(refs, plan)))
+        have = {r["cust_ref"]: whole(r.get("dus")) for r in self.well() or []}     # the refreshed well: what the split made
+
+        def first(i):
+            return (plan[i][0] - have[refs[i]] if have.get(refs[i]) else 0, plan[i][0])
+        for i in sorted(range(len(refs)), key=first):
+            if how:
+                self.prepare_line(refs[i], float(plan[i][0]), True)
+            else:
+                self.prepare_line(refs[i], float(plan[i][0]))
+        if how:
+            self.said.append(how)
+        else:
+            self.said.append("the parts set to their loads: " + ", ".join(f"{ref} {q:g} for {t}"
+                                                                         for ref, (q, t) in zip(refs, plan)))

@@ -116,10 +116,14 @@ export default function BookForm({ record: r, hauliers, recs, run, onBook, onCan
           split, each part set to its load and booked on its own trailer. A rigid picked as the trailer makes rigids of 10.
         </div>
       )}
-      {!plan && n > 1 && (
+      {!plan && !equal && guess.why && n < guess.n && (
+        <div className="pf-note">{guess.why}: that needs {guess.n} vehicles, so Book won&rsquo;t go ahead on {n}.</div>
+      )}
+      {!plan && n > 1 && !(guess.why && n < guess.n && !equal) && (
         <div className="pf-note">
-          {guess.why && vehicles === null ? `${guess.why}. ` : ''}One line gets split equally, and CTMS shares the weight out.
-          {job.ballastBags ? '' : ' Unequal loads of anything but bagged ballast aren\'t built in yet: split those by hand first and I\'ll book each part.'}
+          {guess.why && n === guess.n && !equal
+            ? `${guess.why}. One line gets split, each vehicle filled to its maximum before the next.`
+            : 'One line gets split and shared out evenly over them.'}
         </div>
       )}
       {job.ballastBags > 0 && (plan || equal) && (

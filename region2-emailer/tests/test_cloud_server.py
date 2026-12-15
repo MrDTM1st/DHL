@@ -307,6 +307,9 @@ def test_odd_input_is_dropped_never_the_connection():
     assert "at" not in a("click", {"at": [10 ** 400, 1]}) and "box" not in a("snap", {"box": [10 ** 400, 0, 1, 1]})
     assert "qty" not in a("ctms_book", {"qty": {"9100001": 10 ** 400}})
     # Book's well filters (16/11 - they were dropped here, so Book never set them)
+    # the most one vehicle carries (15/12): a figure in range goes through to Book, anything else is left out
+    assert a("ctms_book", {"most_kg": 21000})["most_kg"] == 21000
+    assert all("most_kg" not in a("ctms_book", {"most_kg": bad}) for bad in (0, -1, 10 ** 9, "lots", None, float("nan")))
     b = a("ctms_book", {"orders": ["9100001"], "region": "r2", "strategy": "Strategy 4 - Tippers"})
     assert b["region"] == "R2" and b["strategy"] == "Strategy 4 - Tippers"
     b = a("ctms_book", {"region": "North; DROP", "strategy": "anything at all"})

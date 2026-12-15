@@ -227,13 +227,20 @@ def test_a_row_pasted_is_counted_even_when_the_look_after_it_fails(tmp_path):
 
 
 class _Walk(_Tracker):
-    """The tracker step by step: each move's picture in turn, every batch kept."""
+    """The tracker step by step: each move's picture in turn, every batch kept. again: what the sheet shows when it is only
+    looked at again after a move (it has come to rest when there's nothing here)."""
 
-    def __init__(self, out, sheets, **kw):
+    def __init__(self, out, sheets, again=(), **kw):
         super().__init__(out, **kw)
-        self.sheets = list(sheets)
+        self.sheets, self.again = list(sheets), list(again)
 
     def send_batch(self, name, steps):
+        if name == "tracker-row-again":
+            self.batches.append((name, steps))
+            assert [s["action"] for s in steps] == ["wait"]          # never a key: only waited for and looked at
+            if self.again:
+                self.again.pop(0).save(os.path.join(self.OUT, "latest.png"))
+            return 0
         if name != "tracker-row":
             return super().send_batch(name, steps)
         self.batches.append((name, steps))
@@ -313,9 +320,43 @@ def test_a_colleagues_half_typed_rows_under_the_last_manifest_are_stepped_over(t
 
 
 def test_an_empty_row_straight_under_no_manifest_is_never_pasted_on(tmp_path):
-    R = _Walk(str(tmp_path), [_sheet(above=False)])
-    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (0, "couldn't be sure of the cursor on the tracker")
-    assert R.pasted == []
+    R = _Walk(str(tmp_path), [_sheet(above=False)] * B.ROW_TRIES)
+    n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
+    assert n == 0 and R.pasted == []
+    assert why == "couldn't be sure of the cursor on the tracker (no manifest showed above the row it stopped on)"
+
+
+def test_a_sheet_still_on_its_way_up_is_waited_for(tmp_path):
+    # 15/12: looked at once, under a second after the keys, the sheet was still at its last row - no manifest above it -
+    # and Book gave the row up. The booking and the site's email had gone through; the row went on by hand
+    end = _sheet(above=False, gutter=103)                                   # row 1048576: nothing above, seven digits wide
+    R = _Walk(str(tmp_path), [end], again=[end, end, _sheet(), _sheet()])
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+    assert [n for n, _ in R.batches].count("tracker-row") == 1              # the keys once: the rest only looking
+
+
+def test_keys_the_sheet_never_took_are_gone_through_once_more(tmp_path):
+    end = _sheet(above=False)
+    R = _Walk(str(tmp_path), [end, _sheet()])                               # still at the end after every look, then there
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+    names = [n for n, _ in R.batches]
+    assert names.count("tracker-row") == 2 and names.count("tracker-address") == 2
+    assert names.count("tracker-row-again") == (B.ROW_LOOKS - 1) + 1
+
+
+def test_a_row_caught_on_the_move_is_not_trusted(tmp_path):
+    # Ctrl+Up has landed on the last manifest and Down hasn't gone in yet: that row isn't blank, and stepping down from it
+    # would have left a gap. Two looks running have to agree
+    moving = _sheet(row_top=700, row_bottom=724, filled="BCDEG")
+    R = _Walk(str(tmp_path), [moving], again=[_sheet(), _sheet()])
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
+    assert [n for n, _ in R.batches].count("tracker-row") == 1              # no step down of its own
+
+
+def test_a_cursor_that_cant_be_found_says_so(tmp_path):
+    R = _Walk(str(tmp_path), [_sheet(picked_head=False)] * B.ROW_TRIES)
+    n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
+    assert n == 0 and R.pasted == [] and "didn't show it on one cell of column B" in why
 
 
 def test_urgent_is_collecting_today_or_tomorrow_morning():
@@ -587,16 +628,19 @@ def test_an_order_whose_strategy_the_toolkit_cant_tell_has_it_read_off_its_card(
 
 
 class _Bar(_Walk):
-    """Edge's yellow sign-in bar across the top of the sheet until its X is clicked (14/12)."""
+    """Edge's yellow sign-in bar across the top of the sheet until its X is clicked (14/12) - 43 px in from the window's right
+    edge, whatever its width. size: the window's."""
 
-    def __init__(self, out, sheets, stays=False, **kw):
+    def __init__(self, out, sheets, stays=False, size=(1910, 915), **kw):
         super().__init__(out, sheets, **kw)
-        self.bar, self.stays = True, stays
+        self.bar, self.stays, self.size = True, stays, size
 
     def send_batch(self, name, steps):
-        if any(s.get("px") == B.SIGNIN_BAR_CLOSE for s in steps) and not self.stays:
+        if any(s.get("px") == [self.size[0] - 43, 258] for s in steps) and not self.stays:
             self.bar = False
         got = super().send_batch(name, steps)
+        if name in ("tracker-look", "tracker-bar"):
+            _sheet(size=self.size).save(os.path.join(self.OUT, "latest.png"))
         if self.bar and name in ("tracker-look", "tracker-bar"):
             im = Image.open(os.path.join(self.OUT, "latest.png")).convert("RGB")
             ImageDraw.Draw(im).rectangle((0, 238, im.size[0], 277), fill=B.SIGNIN_BAR)
@@ -610,12 +654,19 @@ def test_edges_yellow_sign_in_bar_is_closed_before_the_name_box_is_clicked(tmp_p
     R = _Bar(str(tmp_path), [_sheet()])
     assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "") and len(R.pasted) == 1
     assert [n for n, _ in R.batches][:3] == ["tracker-look", "tracker-bar", "tracker-name-box"]
-    assert R.batches[1][1][0] == {"action": "click", "px": B.SIGNIN_BAR_CLOSE}
+    assert R.batches[1][1][0] == {"action": "click", "px": [1867, 258]}
     # one that won't close: nothing clicked on the sheet, nothing typed
     R = _Bar(str(tmp_path), [_sheet()], stays=True)
     n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
     assert n == 0 and R.pasted == [] and "Sign in to Microsoft 365" in why and "nothing written" in why
     assert [n for n, _ in R.batches] == ["tracker-look", "tracker-bar"]
+
+
+def test_the_bars_x_is_found_from_the_windows_right_edge(tmp_path):
+    # 15/12: the window was 1709 wide, the X at 1666 - and the click set for the wide one went off its edge
+    R = _Bar(str(tmp_path), [_sheet()], size=(1709, 1275))
+    assert B.tracker_rows(R, [TRIP], "ACME_DH", NOW) == (1, "")
+    assert dict(R.batches)["tracker-bar"][0] == {"action": "click", "px": [1666, 258]}
 
 
 def test_a_sheet_with_no_sign_in_bar_is_not_taken_for_one():

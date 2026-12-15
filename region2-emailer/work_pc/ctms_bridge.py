@@ -1195,7 +1195,9 @@ class Bridge:
                      strategy=str(cmd.get("strategy") or "").strip() or None,
                      known=[str(x) for x in cmd.get("known") or []],
                      loads=cmd.get("loads") if isinstance(cmd.get("loads"), list) else None,
-                     services=cmd.get("services") if isinstance(cmd.get("services"), list) else None)
+                     services=cmd.get("services") if isinstance(cmd.get("services"), list) else None,
+                     most_kg=cmd.get("most_kg") if isinstance(cmd.get("most_kg"), (int, float)) else None,
+                     equal=cmd.get("equal") is True)
         except Exception as e:
             stopped = str(e) if isinstance(e, (ctms_drive.Refused, ctms_drive.NeedsCommit, RuntimeError)) else friendly(e)
             pressed = stopped if isinstance(e, ctms_book.StopPressed) else ""
@@ -1210,7 +1212,7 @@ class Bridge:
         took = round(time.time() - t0, 1)
         made = [x for x in job.trips if x.get("manifest")]
         fixed = "; ".join(n for n in job.said if "put right" in n or "put up to" in n or " split into " in n
-                          or "set to their loads" in n)
+                          or "set to their loads" in n or n.startswith(("each vehicle filled", "shared out evenly")))
         by_hand = "; ".join(n for n in job.said if n.startswith(("PUT BACK BY HAND", "CLOSE BY HAND", "CHECK BY HAND",
                                                                   "CHECK THE COST BY HAND")))
         if pressed:

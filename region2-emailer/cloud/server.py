@@ -592,6 +592,7 @@ def _ctms_args(action, data):
         out["dry"] = bool(data.get("dry"))
         num("haulage", 0, 100000)
         num("vehicles", 1, 20, int)
+        num("most_kg", 500, 60000)                 # the most one vehicle of the trailer carries: each is filled to it (15/12)
         # the services a line's times owe, put on by Book on the card it opens anyway (his 11/12, the media sets)
         svc = [str(x).upper() for x in (data.get("services") if isinstance(data.get("services"), list) else [])[:3]]
         if svc and all(x in ("NIGHT", "SAT", "SUN") for x in svc):

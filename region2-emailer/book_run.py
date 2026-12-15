@@ -69,12 +69,14 @@ NAME_BOX = [80, 250]               # Excel's Name Box, over column A's heading (
 SHEET_END = "B1048576"             # column B's last row: Ctrl+Up from it stops on the last manifest, wherever the view was
 HALF_TYPED = 30                    # colleagues' rows with no manifest yet, stepped over under the last one (11/12: 8 of them)
 NAME_BOX_TRIES = 2                 # the Name Box tried again (after Escape) when the keys didn't reach it
+ROW_LOOKS = 6                      # the row looked at again, a second apart, while Excel is still on its way there (15/12)
+ROW_TRIES = 2                      # ... and the whole way there gone once more when it still can't be told
 # Edge's yellow "Sign in to Microsoft 365 - your browser settings prevented automatic sign-in" bar, across the top of the
 # sheet after a browser restart (14/12): it pushes the Name Box ~50 px down, so a click at NAME_BOX lands on the bar and
 # the keys go to the selected cell. Its plain background is looked for right of its words, and it goes with its X.
 SIGNIN_BAR = (255, 250, 214)
 SIGNIN_BAR_AT = ((1200, 245), (1400, 258), (1600, 270), (1700, 250))
-SIGNIN_BAR_CLOSE = [1867, 258]
+SIGNIN_BAR_CLOSE = (43, 258)       # its X, from the window's RIGHT edge (1867 of 1910 wide, 1666 of 1709: 15/12) and its top
 # What the keys typed for the Name Box changed, on the pictures before and after (the same at 1910 x 915 and 1709 x 1275):
 # the Name Box's own text, and the formula bar with its X, tick and fx - which change only when a CELL is being typed in
 NAME_AT = (12, 240, 140, 262)
@@ -282,6 +284,20 @@ def quantities(rec):
 
 
 LOADS_FROM = 3      # the work PC bridge's version whose Book sets each part of a split to its load (27/11)
+KIND = {"NR_ARTIC_FL": "artic", "NR_FLAT_RIG": "rigid", "NR_R_TIP26_8": "tipper"}   # as booking_plan.MAX_KG names them
+OFFLOAD = {"HIAB": "hiab", "MOFFETT": "moffett", "SITE/NONE": ""}
+
+
+def most_kg(trailer, rec):
+    """The most one vehicle of this trailer carries, his own figures (booking_plan.MAX_KG): Book fills each vehicle to it
+    before the next (his 31/10 and 15/12, "the script should be split to max vehicle weight"). A flat's goes by how it's
+    offloaded, a crane taking weight off. None where he has given no figure or nobody has said - Book then shares evenly."""
+    import booking_plan
+    kind = KIND.get(str(trailer or "").strip().upper())
+    if kind == "tipper":
+        return booking_plan.max_kg(kind)
+    said = str((((rec or {}).get("details") or {}).get("offloading") or {}).get("value") or "").strip().upper()
+    return booking_plan.max_kg(kind, OFFLOAD[said]) if kind and said in OFFLOAD else None
 
 
 def plan_loads(job, rec):
@@ -422,6 +438,24 @@ def row_state(im):
             "above": bool(_dark(im, _inside(spans["B"]), (top - 20, top - 4)))}
 
 
+def settled_row(R, latest):
+    """The row the cursor has come to rest on (row_state), once there is a manifest above it and two looks running say the
+    same - else the last look's, for the words of the stop. Excel in the browser can still be on its way up from the sheet's
+    last row when the keys have gone in: 15/12, one look 0.9 s after them found no manifest above, Book gave up, and the row
+    went on by hand ("the order on the excel sheet ... fix it"). Nothing is pressed here: only waited for and looked at."""
+    from PIL import Image
+    was = None
+    for look in range(ROW_LOOKS):
+        im = Image.open(latest).convert("RGB")
+        row, state = picked_row(im), row_state(im)
+        if state and state["above"] and was == (row, state):
+            return state
+        was = (row, state)
+        if look + 1 < ROW_LOOKS and _quiet(R.send_batch, "tracker-row-again", [{"action": "wait", "seconds": 1.0}]):
+            break
+    return was[1] if was else None
+
+
 def row_filled(im):
     """Whether the row just pasted shows in every yellow cell that should have something (F, Notes, stays blank). The
     paste leaves the cursor on the whole row, B to G."""
@@ -551,8 +585,8 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
         if _quiet(R.send_batch, "tracker-look", [{"action": "wait", "seconds": 0.5}]):
             return done, "couldn't look at the tracker"
         if signin_bar(Image.open(latest).convert("RGB")):
-            if (_quiet(R.send_batch, "tracker-bar", [{"action": "click", "px": SIGNIN_BAR_CLOSE},
-                                                     {"action": "wait", "seconds": 1.0}])
+            x = [Image.open(latest).size[0] - SIGNIN_BAR_CLOSE[0], SIGNIN_BAR_CLOSE[1]]
+            if (_quiet(R.send_batch, "tracker-bar", [{"action": "click", "px": x}, {"action": "wait", "seconds": 1.0}])
                     or signin_bar(Image.open(latest).convert("RGB"))):
                 return done, ("Edge's yellow \"Sign in to Microsoft 365\" bar is over the tracker and wouldn't close - "
                               "nothing written: close it with its X, then Retry")
@@ -567,36 +601,42 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
             # front ("B9328B8930"), which Enter would have made a named range. Book's 11/12 failure (his "you can't put
             # the orders on the tracker ... without me telling you again") was the clicks after the tab switch not
             # reaching the Name Box: the check below throws such keys away with Escape, and it is tried once more.
-            for _ in range(NAME_BOX_TRIES):
-                if _quiet(R.send_batch, "tracker-name-box", [{"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.6},
-                                                             {"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.8},
-                                                             {"action": "key", "key": "ctrl+a"}, {"action": "wait", "seconds": 0.3}]):
-                    return done, "the tracker didn't take the clicks"
-                before = Image.open(latest).convert("RGB")
-                typed = _quiet(R.send_batch, "tracker-address", [{"action": "type", "text": SHEET_END},
-                                                                 {"action": "wait", "seconds": 0.5}])
-                if not typed and in_name_box(before, Image.open(latest).convert("RGB")):
-                    break
-                if _quiet(R.send_batch, "tracker-escape", [{"action": "key", "key": "escape"}, {"action": "wait", "seconds": 0.5}]):
-                    return done, (f"LOOK AT THE TRACKER NOW: the Name Box didn't have the keys, and the Escape that throws "
-                                  f"\"{SHEET_END}\" away didn't go either - it may be sitting in a cell, not yet entered")
-            else:
-                return done, ("the Name Box didn't have the keys, so what was typed was thrown away with Escape - nothing "
-                              "written on the tracker")
-            steps = [{"action": "key", "key": "enter"}, {"action": "wait", "seconds": 0.9},
-                     {"action": "key", "key": "ctrl+up"}, {"action": "wait", "seconds": 0.9},
-                     {"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.9}]
-            past = False                   # stepped over a colleague's half-typed row: no manifest above is then expected
-            for _ in range(HALF_TYPED + 1):
-                if _quiet(R.send_batch, "tracker-row", steps):
+            for _ in range(ROW_TRIES):     # the whole way there, gone once more when it can't be told where that ended
+                for _ in range(NAME_BOX_TRIES):
+                    if _quiet(R.send_batch, "tracker-name-box", [{"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.6},
+                                                                 {"action": "click", "px": NAME_BOX}, {"action": "wait", "seconds": 0.8},
+                                                                 {"action": "key", "key": "ctrl+a"}, {"action": "wait", "seconds": 0.3}]):
+                        return done, "the tracker didn't take the clicks"
+                    before = Image.open(latest).convert("RGB")
+                    typed = _quiet(R.send_batch, "tracker-address", [{"action": "type", "text": SHEET_END},
+                                                                     {"action": "wait", "seconds": 0.5}])
+                    if not typed and in_name_box(before, Image.open(latest).convert("RGB")):
+                        break
+                    if _quiet(R.send_batch, "tracker-escape", [{"action": "key", "key": "escape"}, {"action": "wait", "seconds": 0.5}]):
+                        return done, (f"LOOK AT THE TRACKER NOW: the Name Box didn't have the keys, and the Escape that throws "
+                                      f"\"{SHEET_END}\" away didn't go either - it may be sitting in a cell, not yet entered")
+                else:
+                    return done, ("the Name Box didn't have the keys, so what was typed was thrown away with Escape - nothing "
+                                  "written on the tracker")
+                if _quiet(R.send_batch, "tracker-row", [{"action": "key", "key": "enter"}, {"action": "wait", "seconds": 0.9},
+                                                        {"action": "key", "key": "ctrl+up"}, {"action": "wait", "seconds": 0.9},
+                                                        {"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.9}]):
                     return done, "the tracker didn't take the keys"
-                state = row_state(Image.open(latest).convert("RGB"))
-                if state is None or not (state["above"] or past):
-                    return done, "couldn't be sure of the cursor on the tracker"
+                state = settled_row(R, latest)
+                if state and state["above"]:
+                    break
+            else:
+                return done, ("couldn't be sure of the cursor on the tracker (" + ("no manifest showed above the row it stopped on"
+                              if state else "the picture didn't show it on one cell of column B") + ")")
+            for _ in range(HALF_TYPED + 1):
                 if state["blank"]:
                     break
-                past = True
-                steps = [{"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.7}]   # half typed by a colleague
+                # half typed by a colleague: stepped over - no manifest above is then expected
+                if _quiet(R.send_batch, "tracker-row", [{"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.7}]):
+                    return done, "the tracker didn't take the keys"
+                state = row_state(Image.open(latest).convert("RGB"))
+                if state is None:
+                    return done, "couldn't be sure of the cursor on the tracker (the picture didn't show it on one cell of column B)"
             else:
                 return done, "no empty row where one should be"
             if look_only:
@@ -1426,6 +1466,10 @@ def book(job, R=None, now=None):
     if job.get("services"):
         args["services"] = list(job["services"])
     rec = record_of(job.get("record")) or job.get("record_copy") or {}     # a record already off the map, carried
+    if job.get("equal"):
+        args["equal"] = True
+    elif not job.get("loads") and most_kg(job.get("trailer"), rec):
+        args["most_kg"] = most_kg(job.get("trailer"), rec)
     try:                               # the copies the ledger knows of: Book books no other (his 26/11)
         import order_ledger
         known = order_ledger.known_lines(orders)
@@ -1451,7 +1495,8 @@ def book(job, R=None, now=None):
     if strategy:
         args["strategy"] = strategy
     wait = min(780, 150 + 90 * int(job.get("vehicles") or 1) + 30 * max(1, len(orders))
-               + 60 * len(job.get("loads") or []))          # each part's card set to its load
+               + 60 * (len(job.get("loads") or []) or          # each part's card set to its load
+                       (int(job.get("vehicles") or 1) if args.get("most_kg") and int(job.get("vehicles") or 1) > 1 else 0)))
     numbered = []
     if not dry:
         if rec.get("id") and not job.get("record_copy"):

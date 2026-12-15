@@ -1840,6 +1840,17 @@ def test_a_new_quantity_clears_delivered_before_weight_each_left_with_tab():
     assert after == ["tab", "tab"]
 
 
+def test_an_evened_part_whose_quantity_is_right_has_its_weight_worked_out_again():
+    # 15/12: CTMS's split shares the weight out to the kilo but not the quantity, so a part left at 18 had 18.75's weight
+    ctms = FakeCtms([_row("9100001-1-1")])
+    ctms.line_info["9100001-1-1"] = {"product": "S&C", "qty": 18, "items": [{"id": "S&C", "ordered": 18}]}
+    job = _job(ctms)
+    job.look()
+    assert job.prepare_line("9100001-1-1", 18.0) is False and ctms.weights == []      # an ordinary check leaves it be
+    assert job.prepare_line("9100001-1-1", 18.0, True) is True and ctms.weights == [""]
+    assert any("weight worked out again for 18" in s for s in job.said)
+
+
 def test_the_parts_of_a_split_are_read_off_the_well_whatever_ctms_numbered_them():
     # 09/11 and 13/11: CTMS numbers parts on from the order's last one (S1 in two made S4 and S5); Book looked for
     # _S1.._Sn, found none, and the booking was finished by hand
