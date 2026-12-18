@@ -22,6 +22,7 @@ again any time to change your choices or repair the install.
 front that lets Windows run it with a double-click - python -x skips it.)
 """
 import glob
+import json
 import os
 import re
 import shutil
@@ -117,13 +118,52 @@ def toolkit_zip(path):
         return False
 
 
-def from_downloads():
-    """A DHL-main.zip the browser fetched - the way in when Python and PowerShell cannot get out."""
+def zip_made(path):
+    """(commit, its time) of a GitHub ZIP: the comment is the commit, and every file carries the commit's time."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            commit = z.comment.decode("ascii", "ignore").strip()[:40]
+            stamps = [i.date_time for i in z.infolist()]
+        return commit, ("%04d-%02d-%02dT%02d:%02d:%02d" % max(stamps) if stamps else "")
+    except Exception:
+        return "", ""
+
+
+def installed():
+    """The stamp of the code already here ({"commit", "commit_date", "at", ...}), {} on a fresh PC."""
+    try:
+        with open(os.path.join(WP, "_code_version.json"), encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def not_newer(path, have):
+    """Why a Downloads ZIP must not go over the code already here - "" when it may. His 18/12: GitHub refused the work
+    PC, the setup fell back to the 30/11 ZIP still in Downloads and put the bridge and the engine back 35 commits."""
+    if not have.get("commit"):
+        return ""                                       # a fresh PC: any toolkit ZIP will do
+    commit, when = zip_made(path)
+    if commit and commit == have["commit"]:
+        return f"it is the version already here ({commit[:7]})"
+    ref = have.get("commit_date") or have.get("at") or ""
+    if when and ref and when[:19] < ref[:19]:
+        return f"it is older ({when[:10]}) than the version already here ({have['commit'][:7]}, {ref[:10]})"
+    return ""
+
+
+def from_downloads(have=None):
+    """A DHL-main.zip the browser fetched - the way in when Python and PowerShell cannot get out. -> (path, "") or
+    (None, why the newest one there was passed over)."""
+    have = installed() if have is None else have
     found = glob.glob(os.path.join(os.path.expanduser("~"), "Downloads", "DHL-main*.zip"))
+    why = ""
     for path in sorted(found, key=os.path.getmtime, reverse=True):
         if toolkit_zip(path):
-            return path
-    return None
+            why = why or not_newer(path, have)
+            if not not_newer(path, have):
+                return path, ""
+    return None, why
 
 
 def get_code(tmp):
@@ -137,12 +177,17 @@ def get_code(tmp):
             tried.append(f"{how}: what came back is not the toolkit (a proxy sign-in page?)")
         except Exception as e:
             tried.append(f"{how}: {type(e).__name__}: {str(e)[:160]}")
-    z = from_downloads()
+    have = installed()
+    z, passed = from_downloads(have)
     if z:
         return z, f"from your Downloads ({os.path.basename(z)})"
     say("\nCould not get the code from GitHub:")
     for t in tried:
         say("  - " + t)
+    if passed:
+        # the code already here stays, and the bridge still starts on it below
+        say(f"\nThe ZIP in your Downloads was not used: {passed}.")
+        return None, f"kept the version already here ({have['commit'][:7]}) - GitHub couldn't be reached"
     say(f"\nDownload it in the browser instead - open this address, it saves to Downloads:\n  {ZIP_URL}\n"
         f"then run this setup again. It finds the ZIP there by itself.")
     raise SystemExit(1)
@@ -214,10 +259,13 @@ def main():
         stopped = stop_bridges()
         if stopped:
             say(f"     closed the bridge that was running ({stopped} process(es)) - it restarts below")
-        commit, files = install(zpath)
+        commit, files, when = "", 0, ""
+        if zpath:
+            commit, files = install(zpath)
+            when = zip_made(zpath)[1]
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    say(f"     done - {files} files, version {commit[:7] or '?'}, {how}")
+    say(f"     done - {files} files, version {commit[:7] or '?'}, {how}" if zpath else f"     {how}")
 
     say("2/4  Setting the bridge up for your dashboard...")
     sys.path.insert(0, WP)
@@ -228,7 +276,10 @@ def main():
                allow_control=bool(CONFIG.get("allow_control")))
     ctms_bridge.save_config(cfg)
     if commit:
-        ctms_update.stamp(commit, "main", "all", files)
+        try:
+            ctms_update.stamp(commit, "main", "all", files, when)
+        except TypeError:                               # a ZIP from before 18/12: its stamp takes no date
+            ctms_update.stamp(commit, "main", "all", files)
     say("     done - " + ("Claude may act in CTMS while you switch that on from the dashboard"
                           if cfg["allow_control"] else "look only: Claude can never act in CTMS from this PC"))
     say("     checking this PC can reach the dashboard...")

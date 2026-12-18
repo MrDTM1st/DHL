@@ -906,6 +906,62 @@ def test_the_setup_sets_up_a_fresh_pc_and_a_second_run_changes_the_choices():
 
 
 
+def _dated_zip(path, commit, when):
+    """A toolkit ZIP as GitHub hands it over, every file stamped with the commit's time (when: a date_time tuple)."""
+    wp = os.path.join(ENGINE, "work_pc")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for n in sorted(os.listdir(wp)):
+            if n.endswith(".py"):
+                with open(os.path.join(wp, n), "rb") as f:
+                    z.writestr(zipfile.ZipInfo("DHL-main/region2-emailer/work_pc/" + n, date_time=when), f.read())
+        for n in ("build_drafts.py", "send_order.py"):
+            z.writestr(zipfile.ZipInfo("DHL-main/region2-emailer/" + n, date_time=when), "# toolkit\n")
+        z.comment = commit.encode()
+
+
+def test_the_setup_never_lays_an_older_downloads_zip_over_the_code_already_there():
+    # his 18/12: GitHub refused the work PC, the setup fell back to the 30/11 ZIP still in Downloads and put the bridge
+    # and the engine back 35 commits. An older ZIP (or the same one) now stays unused; a newer one still goes on.
+    import pathlib
+    import subprocess
+    new, old, newer = "a" * 40, "b" * 40, "c" * 40
+    with tempfile.TemporaryDirectory() as tmp:
+        home, appdata, profile = (os.path.join(tmp, n) for n in ("CTMS-bridge", "appdata", "profile"))
+        downloads = os.path.join(profile, "Downloads")
+        os.makedirs(downloads)
+        first = os.path.join(tmp, "first.zip")
+        _dated_zip(first, new, (2026, 12, 15, 18, 56, 0))
+        cmd = os.path.join(tmp, "CTMS bridge setup.cmd")
+        with open(cmd, "wb") as f:
+            f.write(_setup_text(allow="1", autostart="0")[1])
+
+        def run(zip_url):
+            env = dict(os.environ, CTMS_SETUP_TEST="1", CTMS_BRIDGE_HOME=home, APPDATA=appdata, USERPROFILE=profile,
+                       HOME=profile, CTMS_SETUP_ZIP=zip_url, PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run([sys.executable, "-x", cmd], env=env, capture_output=True, text=True, timeout=180)
+            assert r.returncode == 0, r.stdout + r.stderr
+            return r.stdout
+
+        stamp = os.path.join(home, "region2-emailer", "work_pc", "_code_version.json")
+        run(pathlib.Path(first).as_uri())                                  # GitHub answers: 15/12's code goes on
+        got = json.load(open(stamp))
+        assert got["commit"] == new and got["commit_date"] == "2026-12-15T18:56:00"
+        gone = pathlib.Path(os.path.join(tmp, "no-such.zip")).as_uri()     # from now on GitHub can't be reached
+        _dated_zip(os.path.join(downloads, "DHL-main.zip"), old, (2026, 11, 30, 11, 8, 0))
+        out = run(gone)
+        assert json.load(open(stamp))["commit"] == new, out                # the 30/11 ZIP was not laid down
+        assert "was not used" in out and "older" in out and "kept the version already here" in out, out
+        assert "4/4" in out, out                                           # and the setup still went to the end
+        _dated_zip(os.path.join(downloads, "DHL-main (1).zip"), new, (2026, 12, 15, 18, 56, 0))
+        out = run(gone)                                                    # the same version: nothing to lay down
+        assert json.load(open(stamp))["commit"] == new and "already here" in out, out
+        _dated_zip(os.path.join(downloads, "DHL-main (2).zip"), newer, (2026, 12, 18, 11, 0, 0))
+        out = run(gone)                                                    # a newer one still goes on
+        got = json.load(open(stamp))
+        assert got["commit"] == newer and got["commit_date"] == "2026-12-18T11:00:00", out
+
+
+
 # ---- CTMS's own window (Oracle Forms in IE mode, in his normal Edge) --------------------
 def _bgra(rows):
     """BGRA bytes from rows of 0xAARRGGBB pixels."""

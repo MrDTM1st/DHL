@@ -2078,14 +2078,16 @@ class Bridge:
             zpath = ctms_update.download(branch)
             try:
                 commit, changes = ctms_update.plan(zpath, scope)
+                when = ctms_update.zip_when(zpath)
             finally:
                 shutil.rmtree(os.path.dirname(zpath), ignore_errors=True)
             if not changes:
-                if ctms_update.current().get("commit") != commit:
-                    ctms_update.stamp(commit, branch, scope, 0)
+                have = ctms_update.current()
+                if have.get("commit") != commit or (when and not have.get("commit_date")):
+                    ctms_update.stamp(commit, branch, scope, 0, when)
                 return done(True, f"Already up to date with {branch} ({commit[:7]}) - nothing to change.")
             ctms_update.smoke(changes)
-            ctms_update.apply(changes, commit, branch, scope)
+            ctms_update.apply(changes, commit, branch, scope, when=when)
         except ctms_update.UpdateError as e:
             return done(False, f"Not updated: {e}")
         except Exception as e:      # not friendly(): an OSError here is a file, not the CTMS tab

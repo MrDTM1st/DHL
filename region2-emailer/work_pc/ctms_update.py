@@ -207,12 +207,26 @@ def smoke(changes):
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def stamp(commit, branch, scope, files):
-    _write(STAMP, {"commit": commit, "branch": branch, "scope": scope, "files": files,
-                   "at": datetime.now().isoformat(timespec="seconds")})
+def zip_when(zpath):
+    """The commit's own time, as GitHub stamps every file in its archive - "" when it can't be read. Kept on the stamp
+    so the setup file can tell an older ZIP from a newer one (his 18/12: it laid the 30/11 ZIP over 15/12's code)."""
+    try:
+        with zipfile.ZipFile(zpath) as zf:
+            stamps = [i.date_time for i in zf.infolist()]
+        return "%04d-%02d-%02dT%02d:%02d:%02d" % max(stamps) if stamps else ""
+    except Exception:
+        return ""
 
 
-def apply(changes, commit, branch, scope="bridge"):
+def stamp(commit, branch, scope, files, when=""):
+    got = {"commit": commit, "branch": branch, "scope": scope, "files": files,
+           "at": datetime.now().isoformat(timespec="seconds")}
+    if when:
+        got["commit_date"] = when
+    _write(STAMP, got)
+
+
+def apply(changes, commit, branch, scope="bridge", when=""):
     """Copy aside what is replaced, lay the new files down, mark the update unproven."""
     if scope == "all" and ufg.engine_running():
         raise UpdateError("the engine (supervisor.py) is running on this PC - replacing its modules "
@@ -251,7 +265,7 @@ def apply(changes, commit, branch, scope="bridge"):
     except OSError as e:
         rollback(f"could not write the new files ({e})")
         raise UpdateError(f"could not write the new files ({e}) - the previous ones are back.")
-    stamp(commit, branch, scope, len(changes))
+    stamp(commit, branch, scope, len(changes), when)
     if os.path.isfile(ROLLED):
         os.remove(ROLLED)
     _prune()
