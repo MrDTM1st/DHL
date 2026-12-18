@@ -679,6 +679,17 @@ def test_a_lifting_job_priced_without_its_lifting_gear_fails():
     assert B.cost_check({"orders": ["9000001"]}, {}, [_charged(("Trip Haul Ma", 300.0))])[0]       # none asked for
 
 
+def test_a_quoted_trip_with_only_its_haulage_line_is_not_held_for_a_lifting_charge():
+    # his 18/12: a HIAB rail job booked at a typed quote went on, but its DigiHaul row was held back - the haulier's
+    # trips carry no service lines in CTMS, so no HIAB line could ever show. The quote is the price, HIAB and all.
+    ok, said = B.cost_check(HIAB_JOB, {"haulage": "600"}, [_charged(("Trip Haul Ma", 600.0))])
+    assert ok and said == "MAN-01000001 600.00 (Trip Haul Ma 600.00)"
+    assert not B.cost_check(HIAB_JOB, {}, [_charged(("Trip Haul Ma", 600.0))])[0]                    # CTMS's own price
+    assert not B.cost_check(HIAB_JOB, {"haulage": "650"}, [_charged(("Trip Haul Ma", 600.0))])[0]    # not the quote
+    # a haulier that does price services in CTMS, with the quote met but no HIAB line: the order is missing its HIAB
+    assert not B.cost_check(HIAB_JOB, {"haulage": "710"}, [_charged(("Trip Haul Ma", 600.0), ("NIGHT", 110.0))])[0]
+
+
 def test_charges_that_dont_come_to_the_quote_fail():
     ok, said = B.cost_check({}, {"haulage": 900}, [_charged(("Trip Haul Ma", 900.0), ("NIGHT", 50.0))])
     assert not ok and said == "MAN-01000001's charges come to 950.00 (Trip Haul Ma 900.00, NIGHT 50.00), not the 900 quote"

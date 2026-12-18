@@ -533,7 +533,9 @@ def cost_check(rec, job, trips):
     row carried that to the haulier, who asked why.
       * a quote typed: the charges come to it
       * the job needs lifting gear (offloading HIAB, a Moffett, or either): a HIAB or Moffett charge is on it - without
-        one CTMS has priced the trip as if none were wanted
+        one CTMS has priced the trip as if none were wanted. Not asked of a trip that carries only its haulage line and
+        comes to a typed quote (his 18/12, a quoted HIAB rail job held off the DigiHaul sheet): some hauliers' trips
+        never carry a service line in CTMS, so no HIAB line could show, and the quote is the price, lifting gear and all
       * charges that couldn't be read back fail it only when there is something above to check them against
     The words give each trip's charges either way, so the figure is in front of him."""
     quote = _money(job.get("haulage"))
@@ -560,7 +562,9 @@ def cost_check(rec, job, trips):
             continue
         if quote is not None and abs(total - quote) > 0.005:
             wrong.append(f"{man}'s charges come to {total:.2f} ({lines}), not the {quote:g} quote")
-        if lift and not any(g in kinds for g in LIFT):
+        only_haulage = all(str(c.get("kind") or "").upper().startswith("TRIP HAUL") for c in charges)
+        at_quote = quote is not None and abs(total - quote) <= 0.005
+        if lift and not any(g in kinds for g in LIFT) and not (only_haulage and at_quote):
             wrong.append(f"{man} has no {_gear(lift)} charge ({lines}), yet the job needs one (offloading {lift}): CTMS "
                          "has priced it without - put the service on the order, then send the manifest again (Planned, "
                          "then Accepted)")
