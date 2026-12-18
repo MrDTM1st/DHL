@@ -38,7 +38,7 @@ def _columns(a=65, gutter=GUTTER, start="A", lead=0):
     return out
 
 
-def _sheet(row_top=807, row_bottom=831, filled=(), above=True, picked="B", wide=True, size=None, name="B6",
+def _sheet(row_top=807, row_bottom=831, filled=(), above=True, picked="B", wide=True, size=None, name="B9574",
            formula="MAN-01000000", a=65, gutter=GUTTER, start="A", lead=0, tooltip=True, bubbles=(), picked_head=True):
     """The tracker as the work PC pictures it: the Name Box's text and the formula bar's, each as long as its words; the
     column headings, the cursor's (picked) highlighted and underlined, and the Name Box's tooltip over A's and B's when
@@ -208,7 +208,7 @@ class _Tracker:
             return 1
         if name == "tracker-address":
             where = self.typed_in.pop(0) if isinstance(self.typed_in, list) else self.typed_in   # a list: one a try
-            im = {"name": _sheet(name=B.SHEET_END), "cell": _sheet(formula=B.SHEET_END), "nowhere": _sheet()}[where]
+            im = {"name": _sheet(name=B.SHEET_TOP), "cell": _sheet(formula=B.SHEET_TOP), "nowhere": _sheet()}[where]
         else:                          # after the paste the cursor is on the whole row, B to G
             im = _sheet(filled="BCDEG", picked="BCDEFG", tooltip=False) if self.pasted else _sheet()
         im.save(os.path.join(self.OUT, "latest.png"))
@@ -258,8 +258,8 @@ def test_the_row_is_found_from_column_bs_end_whatever_row_the_view_was_left_on(t
     assert n1 == "tracker-name-box" and [s for s in box if s["action"] == "click"] == [{"action": "click", "px": B.NAME_BOX}] * 2
     # its text selected with Ctrl+A once the cursor is in it (tried live 11/12: Home, Shift+End left the old address)
     assert [s["key"] for s in box if s["action"] == "key"] == ["ctrl+a"] and not any(s["action"] == "type" for s in box)
-    assert n2 == "tracker-address" and [s.get("text") for s in address if s["action"] != "wait"] == [B.SHEET_END]
-    assert n3 == "tracker-row" and [s["key"] for s in row if s["action"] == "key"] == ["enter", "ctrl+up", "down"]
+    assert n2 == "tracker-address" and [s.get("text") for s in address if s["action"] != "wait"] == [B.SHEET_TOP]
+    assert n3 == "tracker-row" and [s["key"] for s in row if s["action"] == "key"] == ["enter", "ctrl+down", "down"]
 
 
 def test_an_address_that_lands_in_a_cell_is_escaped_and_never_entered(tmp_path):
@@ -289,15 +289,15 @@ def test_keys_that_missed_the_name_box_once_are_escaped_and_it_is_tried_again(tm
 def test_an_escape_that_doesnt_go_says_to_look_at_the_tracker_now(tmp_path):
     R = _Walk(str(tmp_path), [_sheet()], typed_in="cell", fail="escape")
     n, why = B.tracker_rows(R, [TRIP], "ACME_DH", NOW)
-    assert n == 0 and why.startswith("LOOK AT THE TRACKER NOW") and B.SHEET_END in why
+    assert n == 0 and why.startswith("LOOK AT THE TRACKER NOW") and B.SHEET_TOP in why
 
 
 def test_the_name_box_is_told_from_a_cell_by_what_changed_on_the_picture():
     for size in ((1910, 915), (1709, 1275)):
         before = _sheet(size=size)
-        assert B.in_name_box(before, _sheet(size=size, name=B.SHEET_END))                    # the Name Box took it
-        assert not B.in_name_box(before, _sheet(size=size, formula=B.SHEET_END))             # a cell took it
-        assert not B.in_name_box(before, _sheet(size=size, name=B.SHEET_END, formula="x"))   # both: never entered
+        assert B.in_name_box(before, _sheet(size=size, name=B.SHEET_TOP))                    # the Name Box took it
+        assert not B.in_name_box(before, _sheet(size=size, formula=B.SHEET_TOP))             # a cell took it
+        assert not B.in_name_box(before, _sheet(size=size, name=B.SHEET_TOP, formula="x"))   # both: never entered
         assert not B.in_name_box(before, _sheet(size=size))                                   # neither
 
 

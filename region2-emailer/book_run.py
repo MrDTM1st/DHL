@@ -66,7 +66,8 @@ B_WIDE = (100, 400)                # ...and is a manifest's width: never A's, no
 G_MIDDLE = 280                     # G's Y or N, in the middle of the column, is this far in from its left
 SCROLLBAR, SHEET_FOOT = 20, 83     # what the page keeps on its right and under the rows, whatever the window's size (03-04/11)
 NAME_BOX = [80, 250]               # Excel's Name Box, over column A's heading (seen 23/11)
-SHEET_END = "B1048576"             # column B's last row: Ctrl+Up from it stops on the last manifest, wherever the view was
+SHEET_TOP = "B3"                   # column B's first manifest: Ctrl+Down from it stops on the last one (his 18/12). From
+                                   # B1048576 Ctrl+Up moved one row only - the sheet's table runs to the bottom (04/12, 18/12)
 HALF_TYPED = 30                    # colleagues' rows with no manifest yet, stepped over under the last one (11/12: 8 of them)
 NAME_BOX_TRIES = 2                 # the Name Box tried again (after Escape) when the keys didn't reach it
 ROW_LOOKS = 6                      # the row looked at again, a second apart, while Excel is still on its way there (15/12)
@@ -591,8 +592,10 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
                 return done, ("Edge's yellow \"Sign in to Microsoft 365\" bar is over the tracker and wouldn't close - "
                               "nothing written: close it with its X, then Retry")
         for trip in trips:
-            # The Name Box to column B's last row, Ctrl+Up to the last manifest, Down: wherever the sheet was left. A click
-            # into the view and Ctrl+Down ran off to row 1048576 when the clicked row was the last one filled (23/11).
+            # The Name Box to column B's first manifest (B3), Ctrl+Down to the last one, Down: wherever the sheet was left -
+            # his 18/12 "just press Control and then the down button". The old way, B1048576 and Ctrl+Up, moved one row only
+            # (the table runs to the bottom of the sheet) and wrote nothing on 04/12 and 18/12. A click into the view and
+            # Ctrl+Down ran off to row 1048576 when the clicked row was the last one filled (23/11): B3 is the first.
             # The Name Box clicked twice - after Edge switches tabs the first click only gives the page the keys - and
             # the address typed, NOT entered, until the pictures before and after show it went into the Name Box. In a
             # cell (24/11: over a colleague's manifest) it is thrown away with Escape, and nothing more is done.
@@ -608,18 +611,18 @@ def tracker_rows(R, trips, carrier, now=None, look_only=False):
                                                                  {"action": "key", "key": "ctrl+a"}, {"action": "wait", "seconds": 0.3}]):
                         return done, "the tracker didn't take the clicks"
                     before = Image.open(latest).convert("RGB")
-                    typed = _quiet(R.send_batch, "tracker-address", [{"action": "type", "text": SHEET_END},
+                    typed = _quiet(R.send_batch, "tracker-address", [{"action": "type", "text": SHEET_TOP},
                                                                      {"action": "wait", "seconds": 0.5}])
                     if not typed and in_name_box(before, Image.open(latest).convert("RGB")):
                         break
                     if _quiet(R.send_batch, "tracker-escape", [{"action": "key", "key": "escape"}, {"action": "wait", "seconds": 0.5}]):
                         return done, (f"LOOK AT THE TRACKER NOW: the Name Box didn't have the keys, and the Escape that throws "
-                                      f"\"{SHEET_END}\" away didn't go either - it may be sitting in a cell, not yet entered")
+                                      f"\"{SHEET_TOP}\" away didn't go either - it may be sitting in a cell, not yet entered")
                 else:
                     return done, ("the Name Box didn't have the keys, so what was typed was thrown away with Escape - nothing "
                                   "written on the tracker")
                 if _quiet(R.send_batch, "tracker-row", [{"action": "key", "key": "enter"}, {"action": "wait", "seconds": 0.9},
-                                                        {"action": "key", "key": "ctrl+up"}, {"action": "wait", "seconds": 0.9},
+                                                        {"action": "key", "key": "ctrl+down"}, {"action": "wait", "seconds": 0.9},
                                                         {"action": "key", "key": "down"}, {"action": "wait", "seconds": 0.9}]):
                     return done, "the tracker didn't take the keys"
                 state = settled_row(R, latest)
