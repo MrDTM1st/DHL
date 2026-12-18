@@ -424,6 +424,20 @@ def test_haulier_asked_before_our_ask_does_not_stop():
     assert run(r, mails, "2026-09-10 10:00", ctx=later)["action"] == cr.STOP
 
 
+def test_a_teams_note_to_noc_before_the_site_answers_does_not_stop_the_chaser():
+    # his 18/12: a batch went to NOC on Teams while the sites were still being asked ("details to follow"), and their
+    # chasers stopped as if the details were in. A Teams note counts only with the details on the record.
+    r = rec(["5033942"], "michael.evans@networkrail.co.uk", "2026-09-07 09:00", delivery="20/09/2026")
+    mails = [out("2026-09-07 09:00", "michael.evans@networkrail.co.uk", "5033942 Site", "H")]
+    noted = {"haulier_noted": {"5033942": ["08/09/2026 09:00"]}}
+    assert run(r, mails, "2026-09-10 10:00", ctx=noted)["action"] == cr.SEND
+    for evidence in ({"phoned_at": "2026-09-08 08:00"}, {"ctms_veh": "NR_ARTIC_FL"}, {"status": "details_in"}):
+        d = run(dict(r, **evidence), mails, "2026-09-10 10:00", ctx=noted)
+        assert d["action"] == cr.STOP and "on Teams" in d["reason"], (evidence, d)
+    # an emailed ring-round still stops it on its own, as before
+    assert run(r, mails, "2026-09-10 10:00", ctx={"haulier_orders": {"5033942": ["08/09/2026 09:00"]}})["action"] == cr.STOP
+
+
 def test_reply_on_the_tracker_blocks_and_collection_names_resolve():
     r = rec(["5032847"], "david.lloyd3@networkrail.co.uk", "2026-07-06 10:00", reply_at="2026-05-01 09:00")
     assert run(r, [], "2026-07-09 10:00")["action"] == cr.BLOCK

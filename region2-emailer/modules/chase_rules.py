@@ -271,6 +271,13 @@ def contacts_of(rec, ctx):
     return out
 
 
+def _details_in_hand(rec):
+    """What on the record itself says the site's details are in: a reply parsed, an update over the phone, a Veh
+    Type typed into CTMS (his "a vehicle type on the order means book"), or the tracker's own details_in."""
+    return bool(rec.get("reply_at") or rec.get("phoned_at") or rec.get("ctms_veh") or rec.get("sendoff_ready")
+                or rec.get("status") == "details_in")
+
+
 def _haulier_asked_since(orders, asked, ctx):
     """A haulier from the directory was asked to cover one of these orders
     after our first ask - so the job's details are in hand. Accepts the old
@@ -485,6 +492,11 @@ def assess(rec, mails, ctx, text_of, now):
         return _d(STOP, f"delivery date {deliv:%d/%m/%Y} has been reached")
     if _haulier_asked_since(fr["orders"], fr["asked"], ctx):
         return _d(STOP, "a haulier has already been asked to cover it - details are in hand")
+    # a Teams message to NOC counts only with the details on the record (his 18/12: a batch went to NOC while the
+    # sites were still being asked, and their chasers stopped as if the details were in)
+    if (_haulier_asked_since(fr["orders"], fr["asked"], {"haulier_orders": ctx.get("haulier_noted") or {}})
+            and _details_in_hand(rec)):
+        return _d(STOP, "NOC has already been asked to cover it on Teams - details are in hand")
     for m in fr["ours"]:
         if m["at"] < fr["asked"]:
             continue

@@ -143,15 +143,18 @@ def context(state=None):
         pass
     # order -> when a HAULIER (one in the directory) was asked to cover it.
     # Supplier and depot requests are in that file too; they are not hauliers.
-    h_orders = {}
+    # A Teams message to NOC (how "teams") is kept apart (his 18/12): a batch can go to NOC before the sites have
+    # answered, so on its own it is no sign the details are in - chase_rules weighs it against the record.
+    h_orders, h_noted = {}, {}
     try:
         import haulier_asks
         for k, asks in haulier_asks.load().items():
             for a in asks or []:
                 e = str(a.get("email") or "").strip().lower()
                 if e in h_addr or (cr.domain(e) in h_dom and "@" in e):
+                    into = h_noted if a.get("how") == "teams" else h_orders
                     for o in cr.ORDER_RE.findall(str(k)):
-                        h_orders.setdefault(o, []).append(str(a.get("when") or ""))
+                        into.setdefault(o, []).append(str(a.get("when") or ""))
     except Exception:
         pass
     hol = set()
@@ -161,7 +164,7 @@ def context(state=None):
     except Exception:
         pass
     return {"me": _me(), "internal_domains": internal, "team_names": names,
-            "haulier_addresses": h_addr, "haulier_domains": h_dom, "haulier_orders": h_orders,
+            "haulier_addresses": h_addr, "haulier_domains": h_dom, "haulier_orders": h_orders, "haulier_noted": h_noted,
             "state": state if state is not None else load_state(), "holidays": hol}
 
 
