@@ -128,9 +128,28 @@ def remember_drops(orders):
     os.replace(tmp, DROPS)                # never half written: a reader seeing none would let booked orders back on
 
 
+def unbook(orders):
+    """Take orders off the booked list: they are not booked after all, CTMS still has them open (his 21/12 - an order
+    on the list by mistake could never be tracked again, so its reply never became a proper to-do item). Returns the
+    ones that were on it."""
+    want = {str(o) for o in orders}
+    try:
+        with open(DROPS, encoding="utf-8") as f:
+            kept = [str(o) for o in json.load(f)]
+    except Exception:
+        return []
+    off = [o for o in kept if o in want]
+    if off:
+        tmp = DROPS + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump([o for o in kept if o not in want], f)
+        os.replace(tmp, DROPS)
+    return off
+
+
 def log(orders, to, name, product_codes, materials, site, postcode, delivery_date, source,
         status="drafted", emailed_at=None, only_if_new=False, kind="delivery", orig_entryid=None,
-        worksite="", collection_site="", collection_pc="", collections=None, po=None):
+        worksite="", collection_site="", collection_pc="", collections=None, po=None, own_load=False):
     """Record an email. If the same order+date is already tracked it counts as a
     re-send (chase) - UNLESS only_if_new, when the existing record is left
     untouched (used when enrolling emails you sent by hand, so they don't get a
@@ -138,7 +157,8 @@ def log(orders, to, name, product_codes, materials, site, postcode, delivery_dat
     email is chased from when YOU actually sent it, not now. kind is 'delivery'
     (chased by rebuilding from the extract) or 'collection' (chased in-thread);
     orig_entryid points at the exact Sent item so a collection chase can reply on
-    the same thread."""
+    the same thread. own_load: its own load, so another order booked to the same
+    contact, postcode and day never takes it off (phase2's slot check)."""
     if only_if_new and any(str(o) in booked_drops() for o in orders):
         return   # booked and dropped - an enrol sweep must never resurrect it
     d = load()
@@ -166,6 +186,7 @@ def log(orders, to, name, product_codes, materials, site, postcode, delivery_dat
         "po": dict(po or {}),     # {order: customer PO} - quoted again on every chase
         "emailed_at": when, "last_emailed_at": when, "status": status,
         "chases": 0, "reply_at": None, "sendoff_ready": False,
+        **({"own_load": True} if own_load else {}),
     })
     save(d)
 

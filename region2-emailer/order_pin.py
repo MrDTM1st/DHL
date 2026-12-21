@@ -3,6 +3,7 @@
     python order_pin.py 5033691              SEARCH - what is this order? writes nothing
     python order_pin.py 5033691 pin          pin it on the map
     python order_pin.py 5033691 pin track    pin it AND track it (so it gets chased)
+    python order_pin.py 5033691 pin track unbook    the same for an order wrongly on the booked list: off it first
 
 Why this exists: when you email a site yourself, the toolkit never sees it, so
 the order is not on the map and not in the tracker. The existing "send one
@@ -17,6 +18,7 @@ like any other order - dated from when YOU actually emailed them, which is read
 out of Sent Items rather than assumed to be now.
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -56,8 +58,10 @@ def main():
         print(__doc__)
         return 2
     order = argv[0]
+    typed = set(re.findall(r"[A-Za-z0-9/_]+", order))     # what was asked for, never the siblings a lookup brings
     do_pin = any(a.lower() == "pin" for a in argv[1:])
     do_track = any(a.lower() == "track" for a in argv[1:])
+    unbook = do_track and any(a.lower() == "unbook" for a in argv[1:])
 
     ns = bd.get_ns()
     collected, tokens, not_found = so.resolve_orders(ns, order)
@@ -110,6 +114,13 @@ def main():
         already = {}
         print(f"  (could not read Sent Items: {type(ex).__name__} - carrying on)")
 
+    if unbook:
+        # only while no reply check holds the tracker, or its save would put the record back as it was
+        import outlook_gate as gate
+        if gate.named_lock("phase2_tracker", wait=60) is None:
+            print("NOT FINISHED: the reply check is updating the tracker - try again in a minute. Nothing pinned.")
+            print("PIN_RESULT pinned=0")
+            return 1
     pinned = tracked = 0
     for e in emails:
         print("=" * 66)
@@ -155,6 +166,19 @@ def main():
             if left:
                 print(f"  !! NOT tracking {' / '.join(left)}: no sent email names "
                       f"{'it' if len(left) == 1 else 'them'}, so nobody has been asked yet.")
+            # on the booked list, the tracker turns it down without a word - this said "tracked" all the same (found
+            # 21/12). `unbook` takes it off first, for an order CTMS still has open
+            if unbook:
+                off = tracker.unbook(o for got in mails.values() for o in got[1] if str(o) in typed)
+                if off:
+                    print(f"  off the booked list: {' / '.join(off)}")
+            drops = tracker.booked_drops()
+            for k, (_h, got) in list(mails.items()):
+                on = [o for o in got if str(o) in drops]
+                if on:
+                    print(f"  !! NOT tracking {' / '.join(got)}: {' / '.join(on)} on the booked list. If CTMS still "
+                          "has it open, pin it again with unbook.")
+                    del mails[k]
 
         if not do_pin:
             continue
@@ -202,7 +226,8 @@ def main():
                         worksite=p.get("worksite", ""),
                         collection_site=p.get("collection_site", ""),
                         collection_pc=p.get("collection_pc", ""),
-                        collections=p.get("collections"))
+                        collections=p.get("collections"),
+                        own_load=unbook and any(str(o) in typed for o in got))
 
     if not do_pin:
         print("\nSEARCH ONLY - nothing written. To put it on the map:")

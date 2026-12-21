@@ -224,3 +224,55 @@ def test_pin_track_with_no_trace_in_sent_items_pins_and_tracks_nothing(bd, monke
     assert records() == []
     assert "NOT tracking 9100021 / 9100022" in out and "PIN_RESULT pinned=1 tracked=0" in out
     assert [p["tracked"] for p in pins.load()] == [False]
+
+
+# ---------- an order wrongly on the booked list (21/12) ----------
+def _again(bd, monkeypatch, capsys, *words, typed="9100021"):
+    out = {}
+    ev = {"9100021": sent("14/11/2026 11:20", "EID-P")}
+    import order_pin
+    monkeypatch.setattr(bd, "get_ns", lambda: None)
+    monkeypatch.setattr(bd, "find_already_emailed", lambda ns, orders, limit=0: dict(ev))
+    lines = [row("9100021", *RAIL, 10), row("9100022", *SLEEPER, 40)]
+    monkeypatch.setattr(order_pin.so, "resolve_orders",
+                        lambda ns, t: ([(r, C, "Example_Haulier_Extract.xlsx") for r in lines], [t], []))
+    monkeypatch.setattr(sys, "argv", ["order_pin.py", typed, "pin", *words])
+    out["code"] = order_pin.main()
+    return out["code"], capsys.readouterr().out
+
+
+def test_an_order_on_the_booked_list_is_never_said_to_be_tracked(bd, monkeypatch, capsys):
+    tracker.remember_drops(["9100021"])
+    code, out = _again(bd, monkeypatch, capsys, "track")
+    assert code == 0 and records() == [] and tracker.booked_drops() == {"9100021"}
+    assert "NOT tracking 9100021: 9100021 on the booked list" in out and "PIN_RESULT pinned=1 tracked=0" in out
+    assert "and tracked" not in out and pins.load()[0]["tracked"] is False
+
+
+def test_unbook_takes_only_the_order_asked_for_off_and_tracks_it_as_its_own_load(bd, monkeypatch, capsys):
+    tracker.remember_drops(["9100021", "9100022", "7000001"])
+    code, out = _again(bd, monkeypatch, capsys, "track", "unbook")
+    [r] = records()
+    assert code == 0 and r["orders"] == ["9100021"] and r["own_load"] is True and r["materials"] == "10x rails"
+    assert tracker.booked_drops() == {"9100022", "7000001"}
+    assert "off the booked list: 9100021" in out and "PINNED on the map and tracked" in out
+
+
+def test_unbook_without_track_changes_nothing_on_the_booked_list(bd, monkeypatch, capsys):
+    tracker.remember_drops(["9100021"])
+    _again(bd, monkeypatch, capsys, "unbook")
+    assert records() == [] and tracker.booked_drops() == {"9100021"}
+
+
+def test_unbook_waits_for_the_reply_check_and_touches_nothing_if_it_is_still_busy(bd, monkeypatch, capsys):
+    import outlook_gate
+    monkeypatch.setattr(outlook_gate, "named_lock", lambda name, wait=0: None)
+    tracker.remember_drops(["9100021"])
+    code, out = _again(bd, monkeypatch, capsys, "track", "unbook")
+    assert code == 1 and "NOT FINISHED" in out and records() == [] and pins.load() == []
+    assert tracker.booked_drops() == {"9100021"}
+
+
+def test_an_ordinary_pin_track_is_not_marked_its_own_load(bd, monkeypatch, capsys):
+    _again(bd, monkeypatch, capsys, "track")
+    assert "own_load" not in records()[0]

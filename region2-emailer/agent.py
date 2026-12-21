@@ -1904,12 +1904,16 @@ def main():
                 track = bool(cmd.get("track"))
                 report("running", f"Pinning {order}…")
                 args = ["order_pin.py", order, "pin"] + (["track"] if track else [])
+                # an order on the booked list by mistake (his 21/12): off it first, or it is never tracked again
+                if track and isinstance(cmd.get("data"), dict) and cmd["data"].get("unbook") is True:
+                    args.append("unbook")
                 out = run_live(args, lambda m: report("running", m))
                 n = pinned_count(out)
                 push_panel()          # the pin rides on the panel, like the ad hocs
                 if n:
                     report("done", f"{order} pinned on the map"
-                           + (" and tracked." if track else " (map only)."), tail(out, 14))
+                           + (" and tracked." if "and tracked" in out else
+                              ", but NOT tracked - see below." if track else " (map only)."), tail(out, 14))
                     if track:
                         push_tracker()
                 else:
