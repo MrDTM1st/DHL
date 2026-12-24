@@ -478,8 +478,20 @@ def do_send_draft(ns, acct, store, args):
     if not args.get("fingerprint") or now["fingerprint"] != args.get("fingerprint"):
         raise Fail("The draft changed after he was shown it - nothing sent. It is still in Drafts.")
     _use_account(m, acct)
+    at = None
+    if args.get("at"):
+        # Outlook's Delay Delivery: Send puts it in the Outbox and the server holds it until then (24/12)
+        try:
+            at = datetime.strptime(str(args["at"]), "%d/%m/%Y %H:%M")
+        except ValueError:
+            raise Fail('"at" must read DD/MM/YYYY HH:MM - nothing sent.')
+        if not datetime.now() < at <= datetime.now() + timedelta(days=30):
+            raise Fail('"at" must be in the next 30 days - nothing sent.')
+        m.DeferredDeliveryTime = at
     said = " ".join(str(args.get("said") or "").split())[:300]
     what = f'sent on his word in the chat: "{said}"' if said else "approved send"
+    if at:
+        what += f" (scheduled for {at:%d/%m/%Y %H:%M})"
     import send_guard
     try:
         ok, why = send_guard.send(m, what, draft_copy=False)
@@ -494,7 +506,11 @@ def do_send_draft(ns, acct, store, args):
         raise Fail(f"{why}. Nothing sent - it is still in Drafts.")
     # nothing after Send() may touch the item (24/07): the verdict is the call returning
     _log_move({"at": datetime.now().isoformat(timespec="seconds"), "by": "chat" if said else "dashboard",
-               "said": said, "to": now["to"], "cc": now["cc"], "subject": now["subject"]}, SEND_LOG)
+               "said": said, "to": now["to"], "cc": now["cc"], "subject": now["subject"],
+               "at_time": f"{at:%d/%m/%Y %H:%M}" if at else ""}, SEND_LOG)
+    if at:
+        return {"said": f"scheduled for {at:%d/%m/%Y %H:%M} to {now['to']}", "to": now["to"], "subject": now["subject"],
+                "at": f"{at:%d/%m/%Y %H:%M}"}
     return {"said": f"sent to {now['to']}", "to": now["to"], "subject": now["subject"]}
 
 

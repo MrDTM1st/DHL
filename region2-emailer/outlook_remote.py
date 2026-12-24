@@ -203,8 +203,14 @@ def cmd_send_draft(a):
     said = " ".join((a.said or "").split())
     if not said:
         raise Stop('--said needs his words from the chat, e.g. --said "send it" - nothing sent.', 2)
-    r = ask("send_draft", {"id": a.id, "fingerprint": a.fingerprint or "", "said": said})
-    print(f"SENT to {r.get('to', '')}: {r.get('subject', '')}")
+    args = {"id": a.id, "fingerprint": a.fingerprint or "", "said": said}
+    if a.at:
+        args["at"] = a.at.strip()
+    r = ask("send_draft", args)
+    if r.get("at"):
+        print(f"SCHEDULED for {r['at']} to {r.get('to', '')}: {r.get('subject', '')} (in the Outbox until then)")
+    else:
+        print(f"SENT to {r.get('to', '')}: {r.get('subject', '')}")
     return 0
 
 
@@ -301,6 +307,7 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("--fingerprint", required=True, help="from show: the draft exactly as he was shown it")
     p.add_argument("--said", required=True, help="his words in the chat, e.g. \"send it\"")
+    p.add_argument("--at", default="", help="send later: \"DD/MM/YYYY HH:MM\" - Outlook holds it in the Outbox till then")
     p = sub.add_parser("move")
     p.add_argument("ids", nargs="+")
     p.add_argument("--folder", required=True)

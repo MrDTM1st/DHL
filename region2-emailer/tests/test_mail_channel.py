@@ -708,3 +708,43 @@ if __name__ == "__main__":
     print(f"\n{len(tests) - failed}/{len(tests)} passed")
     _httpd.shutdown()
     sys.exit(1 if failed else 0)
+
+
+def test_a_chat_send_can_be_scheduled_for_later_but_only_forward_and_within_30_days():
+    """His 24/12 "schedule the Outlook email to be sent off at 9 a.m. on the 29th": the send carries an "at" time,
+    the server only lets a real, future time through, and the home PC sets Outlook's Delay Delivery before Send."""
+    from datetime import datetime, timedelta
+    fp = "c" * 64
+    soon = (datetime.now() + timedelta(days=2)).replace(second=0, microsecond=0)
+    args, why = S._mail_send_args({"id": "D1", "fingerprint": fp, "said": "do it", "at": soon.strftime("%d/%m/%Y %H:%M")})
+    assert not why and args["at"] == soon.strftime("%d/%m/%Y %H:%M")
+    for bad in ("29th 9am", (datetime.now() - timedelta(hours=1)).strftime("%d/%m/%Y %H:%M"),
+                (datetime.now() + timedelta(days=40)).strftime("%d/%m/%Y %H:%M")):
+        args, why = S._mail_send_args({"id": "D1", "fingerprint": fp, "said": "do it", "at": bad})
+        assert args is None and "nothing sent" in why
+
+    class Item:
+        Class, Sent, To, CC, BCC, Subject, Body, EntryID = 43, False, "a@x", "", "", "S", "hello", "D1"
+        Attachments = type("A", (), {"Count": 0})()
+        sent = False
+        DeferredDeliveryTime = None
+
+        def Send(self):
+            self.sent = True
+    it = Item()
+    ns = type("NS", (), {"GetItemFromID": lambda self, i, s: it})()
+    store = type("St", (), {"StoreID": "s"})()
+    good = M.fingerprint("a@x", "", "", "S", "hello")
+    log = os.path.join(os.environ.get("TEMP", HERE), f"_mail_send_log_test_at_{os.getpid()}.jsonl")
+    M.SEND_LOG, saved = log, M.SEND_LOG
+    try:
+        r = M.do_send_draft(ns, None, store, {"id": "D1", "fingerprint": good, "said": "do it",
+                                              "at": soon.strftime("%d/%m/%Y %H:%M")})
+        assert it.sent and it.DeferredDeliveryTime == soon and r["at"] == soon.strftime("%d/%m/%Y %H:%M")
+        assert "scheduled for" in r["said"]
+    finally:
+        M.SEND_LOG = saved
+        try:
+            os.remove(log)
+        except OSError:
+            pass

@@ -249,7 +249,19 @@ def _mail_send_args(args):
                       "- nothing sent.")
     if not said:
         return None, "send_draft needs his words from the chat (said) - nothing sent."
-    return {"id": eid, "fingerprint": fp, "said": said[:_MAIL_SAID_MAX]}, ""
+    out = {"id": eid, "fingerprint": fp, "said": said[:_MAIL_SAID_MAX]}
+    at = str(args.get("at") or "").strip()
+    if at:
+        # his 24/12 "schedule the Outlook email to be sent off at 9 a.m. on the 29th": a send held in the Outbox until
+        # then (Outlook's own Delay Delivery), only ever forward and at most 30 days ahead
+        try:
+            when = datetime.strptime(at, "%d/%m/%Y %H:%M")
+        except ValueError:
+            return None, 'send_draft "at" must read DD/MM/YYYY HH:MM - nothing sent.'
+        if not datetime.now() < when <= datetime.now() + timedelta(days=30):
+            return None, 'send_draft "at" must be in the next 30 days - nothing sent.'
+        out["at"] = when.strftime("%d/%m/%Y %H:%M")
+    return out, ""
 
 
 def _mail_send_on_word_locked(cid, args):
